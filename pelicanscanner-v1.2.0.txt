@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         pelicanscanner
-// @namespace    https://github.com/ndglol/pelicanscanner
-// @version      2.12.2
+// @namespace    https://github.com/kiendzbodoi/pelicanscanner
+// @version      2.12.3
 // @description  An AI auto-answer software for Edunext which auto answers questions on FlipClassroom. Works using Gemini API, available for Edunext (FU and FSC version only.)
 // @author       ndglol (modded by kiennpt)
 // @match        https://fsc-edunext.fpt.edu.vn/*
 // @match        https://fu-edunext.fpt.edu.vn/*
 // @match        https://edunext.fpt.edu.vn/*
+// @updateURL    https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/pelicanscanner-v1.2.0.txt
+// @downloadURL  https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/pelicanscanner-v1.2.0.txt
 // @run-at       document-start
 // @noframes
 // @grant        unsafeWindow
@@ -80,6 +82,7 @@
  *  [v2.12.1] Bổ sung nhận diện nút trả lời "Sẵn sàng" / "Ready" với điều kiện chống nhầm câu hỏi.
  *  [v2.12.2] Sửa vị trí nút: Edunext đặt nút trong .feedback-container, là phần tử riêng dưới .chat-messages,
  *     không nằm trong .assistant-row. Tìm nút ở feedback-container gắn sau tin nhắn assistant mới nhất.
+ *  [v2.12.3] Chuyển namespace và URL cập nhật/tải xuống sang repository kiendzbodoi/pelicanscanner.
  *
  * CÁCH HOẠT ĐỘNG (bấm "Bắt đầu"):
  *  quét thẻ "Câu hỏi" mới nhất -> đợi chatbot viết xong (chữ đứng yên) -> ghép NGỮ CẢNH bài học ->
@@ -107,7 +110,7 @@
   // §1  HẰNG SỐ & CÀI ĐẶT MẶC ĐỊNH
   // ===========================================================================
   const APP = "pelicanscanner";
-  const VERSION = '2.12.2';
+  const VERSION = '2.12.3';
   const ROOT_ID = 'ndg-edunext-ai-scanner-root';
   const STORE_KEY = 'ndgEdunextScanner.settings.v1';
   const THEME_STORE_KEY = 'ndgEdunextScanner.theme.v1';       // tuỳ biến giao diện (sáng / tối / custom RGB & ảnh nền)
