@@ -1,0 +1,36 @@
+# Hệ thống & editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# File tạm, log, bản nháp test cá nhân & backup
+*.log
+*.tmp
+*.temp
+*.bak
+*.old
+*.orig
+devtooltest.txt
+handoff-*.md
+
+# File cấu hình/dữ liệu xuất ra có thể chứa key hoặc thông tin cá nhân
+*secret*
+*token*
+*apikey*
+*api-key*
+*api_key*
+*profile*.json
+*profiles*.json
+*backup*.json
+.env
+.env.*
+
+# Thư mục phụ thuộc nếu sau này thêm tool build/lint
+node_modules/
+dist/
+build/
