@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         pelicanscanner (local dev loader)
+// @name         pelicanscanner 
 // @namespace    https://github.com/kiendzbodoi/pelicanscanner
 // @version      2.12.2
 // @description  Nap code pelicanscanner tu file local de test/phat trien nhanh trong Tampermonkey (can bat Allow access to file URLs).
@@ -21,5 +21,4 @@
 // @grant        GM_xmlhttpRequest
 // @connect      generativelanguage.googleapis.com
 // @connect      *
-// @require      file:///C:/Users/kienn/OneDrive/Documents/pelican/pelicanscanner-current.user.js
 // ==/UserScript==
