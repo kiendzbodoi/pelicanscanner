@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         pelicanscanner
 // @namespace    https://github.com/kiendzbodoi/pelicanscanner
-// @version      2.12.3
+// @version      1.0.0
 // @description  An AI auto-answer software for Edunext which auto answers questions on FlipClassroom. Works using Gemini API, available for Edunext (FU and FSC version only.)
 // @author       ndglol (modded by kiennpt)
 // @match        https://fsc-edunext.fpt.edu.vn/*
 // @match        https://fu-edunext.fpt.edu.vn/*
 // @match        https://edunext.fpt.edu.vn/*
-// @updateURL    https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/pelicanscanner-v1.2.0.txt
-// @downloadURL  https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/pelicanscanner-v1.2.0.txt
+// @updateURL    https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/pelicanscanner.user.js
+// @downloadURL  https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/pelicanscanner.user.js
 // @run-at       document-start
 // @noframes
 // @grant        unsafeWindow
@@ -19,6 +19,7 @@
 // @grant        GM_notification
 // @grant        GM_addStyle
 // @grant        GM_xmlhttpRequest
+// @grant        GM_addElement
 // @connect      generativelanguage.googleapis.com
 // @connect      *
 // ==/UserScript==
@@ -110,7 +111,7 @@
   // §1  HẰNG SỐ & CÀI ĐẶT MẶC ĐỊNH
   // ===========================================================================
   const APP = "pelicanscanner";
-  const VERSION = '2.12.3';
+  const VERSION = '1.0.0';
   const ROOT_ID = 'ndg-edunext-ai-scanner-root';
   const STORE_KEY = 'ndgEdunextScanner.settings.v1';
   const THEME_STORE_KEY = 'ndgEdunextScanner.theme.v1';       // tuỳ biến giao diện (sáng / tối / custom RGB & ảnh nền)
@@ -170,6 +171,7 @@
     maxAutoAnswers: 60,            // giới hạn an toàn: số câu tự trả lời tối đa mỗi lần chạy
     maxSameQuestionTries: 2,       // cùng một câu bị hỏi lại quá số lần này thì dừng (hoặc tự làm lại nếu bật autoRedoWrong)
     autoRedoWrong: true,           // [v1.1.0] chatbot phản bác (hỏi lại cùng câu) quá maxSameQuestionTries: tự quét lại ngữ cảnh và làm lại thay vì tạm dừng
+    verifyOnRebuttal: true,
     maxRedoRounds: 5,              // [v1.1.0] số lần tự làm lại tối đa cho MỘT câu; quá số này mới tạm dừng cho bạn xem
     autoNextLesson: false,         // [v0.0.3] hết buổi học thì tự bấm "Bài tiếp theo" và làm tiếp
     maxLessons: 3,                 // số bài tối đa mỗi lần chạy (tính cả bài hiện tại)
@@ -184,6 +186,7 @@
     geminiFallbackModel: 'gemini-flash-lite-latest',
     geminiRetries: 3,
     geminiTimeoutSec: 60,
+    debugMode: false,
     debug: false
   });
 
@@ -237,6 +240,7 @@
     { key: 'maxAutoAnswers', type: 'number', label: 'Giới hạn số câu tự trả lời mỗi lần chạy', help: 'Chốt an toàn chống lặp vô hạn. Từ 1 đến 500.' },
     { key: 'maxSameQuestionTries', type: 'number', label: 'Số lần trả lời tối đa cho cùng một câu', help: 'Nếu chatbot hỏi lại đúng câu đó (thường do đáp án sai), lần sau Gemini được báo đáp án cũ là sai. Từ 1 đến 5. Quá số này: bật \"Tự làm lại\" bên dưới thì script tự quét lại ngữ cảnh và làm tiếp, tắt thì tạm dừng.' },
     { key: 'autoRedoWrong', type: 'bool', label: 'Tự làm lại khi chatbot phản bác (hỏi lại cùng câu quá số lần trên): tự quét lại ngữ cảnh + nhận xét của chatbot rồi hỏi Gemini lại, không tạm dừng' },
+    { key: 'verifyOnRebuttal', type: 'bool', label: 'Verify khi Edunext phản bác: Canvas kèm gợi ý chữ bên dưới thì Gemini kiểm tra đáp án cũ và đề xuất đáp án sửa' },
     { key: 'maxRedoRounds', type: 'number', label: 'Số lần tự làm lại tối đa cho một câu', help: 'Từ 1 đến 20. Chốt an toàn: làm lại quá số này mà chatbot vẫn phản bác thì mới tạm dừng cho bạn xem.' },
     { key: 'autoNextLesson', type: 'bool', label: 'Tự chuyển bài: hết buổi học thì bấm "Bài tiếp theo" và làm tiếp (tối đa số bài bên dưới)' },
     { key: 'maxLessons', type: 'number', label: 'Số bài tối đa mỗi lần chạy (tính cả bài hiện tại)', help: 'Từ 1 đến 30. Ví dụ 3 = bài hiện tại + 2 bài kế tiếp, rồi tự dừng.' },
@@ -251,7 +255,8 @@
     { key: 'geminiFallbackModel', type: 'text', label: 'Gemini model dự phòng', help: 'Dùng xen kẽ khi model chính báo quá tải (503/429). Để trống nếu không cần.' },
     { key: 'geminiRetries', type: 'number', label: 'Số lần thử lại khi Gemini lỗi tạm thời', help: 'Từ 0 đến 6. Chờ tăng dần 2s, 4s, 8s, 15s...' },
     { key: 'geminiTimeoutSec', type: 'number', label: 'Thời gian chờ Gemini (giây)', help: 'Từ 10 đến 300.' },
-    { key: 'debug', type: 'bool', label: 'Debug: ghi chi tiết cách dò phần tử vào log' }
+    { key: 'debugMode', type: 'bool', label: 'Debug mode: hiện Dashboard trên màn chính', help: 'Bật rồi bấm Lưu để hiện nút Debug ở màn chính. Các lệnh kiểm tra nằm trong Dashboard.' },
+    { key: 'debug', type: 'bool', label: 'Debug: ghi chi tiết cách dò phần tử vào log', help: 'Chỉ hiện khi Debug mode bật. Bật riêng mục này nếu cần xem log chi tiết về selector và phần tử được dò.' }
   ];
 
   // [giao diện gọn] Cài đặt liên quan tới prompt/ngữ cảnh nằm trong hộp thoại "Prompt Editor" (mục "Cài đặt prompt nâng cao");
@@ -452,6 +457,7 @@
     if (!s.questionLabels) s.questionLabels = DEFAULTS.questionLabels;
     if (!s.readyReply) s.readyReply = DEFAULTS.readyReply;
     if (!s.nextLessonLabels || OLD_NEXT_LABEL_DEFAULTS.indexOf(s.nextLessonLabels) >= 0) s.nextLessonLabels = DEFAULTS.nextLessonLabels;
+    if (!s.debugMode) s.debug = false;
     if (s.maxQuestionLength <= s.minQuestionLength) s.maxQuestionLength = s.minQuestionLength + 1;
     return s;
   }
@@ -1239,12 +1245,21 @@
         setInterval(pollCanvases, 300);
       } + ')();';
 
-      const sEl = document.createElement('script');
-      const existingScript = document.querySelector('script[nonce]');
-      if (existingScript && existingScript.nonce) sEl.nonce = existingScript.nonce;
-      sEl.textContent = bridgeCode;
-      (document.head || document.documentElement).appendChild(sEl);
-      sEl.remove();
+      let injected = false;
+      try {
+        if (typeof GM_addElement === 'function') {
+          GM_addElement('script', { textContent: bridgeCode });
+          injected = !!(typeof unsafeWindow !== 'undefined' && unsafeWindow.__ndgBridgeV7);
+        }
+      } catch (_) { /* CSP hoặc Tampermonkey cũ: thử cách chèn script bên dưới */ }
+      if (!injected) {
+        const sEl = document.createElement('script');
+        const existingScript = document.querySelector('script[nonce]');
+        if (existingScript && existingScript.nonce) sEl.nonce = existingScript.nonce;
+        sEl.textContent = bridgeCode;
+        (document.head || document.documentElement).appendChild(sEl);
+        sEl.remove();
+      }
     } catch (_) {}
   })();
 
@@ -1663,7 +1678,7 @@
       if (m.error) return { error: m.error };
       const text = stripLeadingLabel(extractText(m.el), re).trim();
       dlog('Câu hỏi qua selector: ' + describeEl(m.el));
-      if (text.length < s.minQuestionLength) return { error: 'Vùng câu hỏi theo selector quá ngắn hoặc chỉ có hình ảnh (chưa hỗ trợ OCR). Hãy nhập tay vào ô câu hỏi.' };
+      if (text.length < s.minQuestionLength) return { error: 'Vùng câu hỏi theo selector quá ngắn hoặc chỉ có hình ảnh. Hãy nhập tay vào ô câu hỏi.' };
       return { text: text, el: m.el, source: 'selector', score: 0, anchor: m.el };   // chọn thủ công: bỏ qua giới hạn độ dài tối đa
     }
     const inChat = chatScope();
@@ -1695,7 +1710,7 @@
     logTop('Ứng viên câu hỏi', scored);
     if (!scored.length) {
       return { error: imageOnly
-        ? 'Câu hỏi có vẻ chỉ là hình ảnh: chưa hỗ trợ (không dùng OCR). Hãy nhập tay vào ô câu hỏi.'
+        ? 'Câu hỏi có vẻ chỉ là hình ảnh, chưa đọc được chữ. Hãy nhập tay vào ô câu hỏi.'
         : 'Thấy nhãn câu hỏi nhưng không có nội dung hợp lệ (kiểm tra độ dài tối thiểu/tối đa hoặc đặt selector).' };
     }
     return { text: scored[0].text, el: scored[0].el, source: 'heuristic', score: scored[0].score, anchor: scored[0].anchor };
@@ -2688,13 +2703,64 @@
   // Chỉ gọi tới generativelanguage.googleapis.com, khi bạn bấm "Kiểm tra key" hoặc khi AFK đang chạy.
   const GEMINI_KEY_STORE = 'ndgEdunextScanner.geminiKey.v1';
   const GEMINI_KEY_LEGACY = 'pelicanAiBridge.geminiKey.v1';   // bản cũ (Pelican AI Bridge): vẫn đọc được nếu script được sửa tại chỗ
+  const GEMINI_KEYRING_STORE = 'ndgEdunextScanner.geminiKeyring.v1';
   const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/';
+  const GEMINI_KEY_COOLDOWN_MS = 15 * 60 * 1000;
+  const GEMINI_RPM_COOLDOWN_MS = 30 * 1000;
+  const geminiKeyCooldowns = new Map();
+  let geminiKeyCursor = 0;
 
-  function getGeminiKey() {
+  function getGeminiKeys() {
+    let records = [];
     try {
-      if (typeof GM_getValue !== 'function') return '';
-      return String(GM_getValue(GEMINI_KEY_STORE, '') || GM_getValue(GEMINI_KEY_LEGACY, '') || '').trim();
-    } catch (_) { return ''; }
+      if (typeof GM_getValue !== 'function') return records;
+      const raw = GM_getValue(GEMINI_KEYRING_STORE, '');
+      const parsed = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : [];
+      if (Array.isArray(parsed)) records = parsed;
+      const seen = new Set();
+      records = records.map(function (x) {
+        const key = String(x && (x.key || x.value) || '').trim();
+        if (!key || /\s/.test(key) || key.length < 20) return null;
+        const id = hashText(key);
+        if (seen.has(id)) return null;
+        seen.add(id);
+        return { id: id, key: key, on: !x || x.on !== false };
+      }).filter(Boolean).slice(0, 12);
+      if (!records.length) {
+        const old = String(GM_getValue(GEMINI_KEY_STORE, '') || GM_getValue(GEMINI_KEY_LEGACY, '') || '').trim();
+        if (old) {
+          records = [{ id: hashText(old), key: old, on: true }];
+          GM_setValue(GEMINI_KEYRING_STORE, JSON.stringify(records));
+        }
+      }
+    } catch (_) { return []; }
+    return records;
+  }
+  function saveGeminiKeys(records) {
+    if (typeof GM_setValue !== 'function') throw new Error('GM_setValue không khả dụng');
+    const clean = records.slice(0, 12);
+    GM_setValue(GEMINI_KEYRING_STORE, JSON.stringify(clean));
+    GM_setValue(GEMINI_KEY_STORE, clean.length ? clean[0].key : '');
+    GM_setValue(GEMINI_KEY_LEGACY, '');
+  }
+  function getGeminiKey() {
+    const keys = getGeminiKeys().filter(function (x) { return x.on; });
+    return keys.length ? keys[geminiKeyCursor++ % keys.length].key : '';
+  }
+  function geminiKeyStatus(rec) {
+    const until = geminiKeyCooldowns.get(rec.id) || 0;
+    return until > Date.now() ? 'tạm nghỉ ' + Math.ceil((until - Date.now()) / 1000) + 's' : 'sẵn sàng';
+  }
+  function addGeminiKeyValue(value) {
+    const key = String(value || '').trim();
+    if (!key || /\s/.test(key) || key.length < 20 || key.length > 400) throw new Error('Key không hợp lệ: cần ít nhất 20 ký tự, không có khoảng trắng.');
+    const keys = getGeminiKeys();
+    const id = hashText(key);
+    if (keys.some(function (x) { return x.id === id; })) throw new Error('Key này đã có trong danh sách.');
+    if (keys.length >= 12) throw new Error('Đã đạt giới hạn 12 key.');
+    keys.push({ id: id, key: key, on: true });
+    saveGeminiKeys(keys);
+    return { id: id, key: key, on: true };
   }
   function maskKey(k) { return k.length > 10 ? k.slice(0, 4) + '…' + k.slice(-4) : (k ? '••••' : ''); }
   function geminiModel() {
@@ -2763,15 +2829,16 @@
     if (!text.trim()) throw new Error('Gemini không trả về nội dung' + (cand && cand.finishReason ? ' (finishReason: ' + cand.finishReason + ')' : '') + '.');
     return text;
   }
-  // [v0.0.3 / v2.x] search = true: bật Google Search grounding; hỗ trợ đính kèm ảnh Canvas (state.canvasData) khi gọi Gemini.
+  // [v0.0.3 / v2.x] search = true: bật Google Search grounding; ảnh Canvas hiện tại được đính kèm qua state.canvasData.
   async function callGemini(prompt, key, token, model, search) {
     const prevTimeout = state.settings.geminiTimeoutSec;
     if (prevTimeout > 25) state.settings.geminiTimeoutSec = 25;
     try {
       const m = model || geminiModel();
       const parts = [{ text: prompt }];
-      if (state.canvasData) {
-        const match = state.canvasData.match(/^data:(image\/[a-zA-Z0-9.+_-]+);base64,(.+)$/);
+      const imageData = state.canvasData;
+      if (imageData) {
+        const match = imageData.match(/^data:(image\/[a-zA-Z0-9.+_-]+);base64,(.+)$/);
         if (match) parts.push({ inline_data: { mime_type: match[1], data: match[2] } });
       }
       const body = { contents: [{ role: 'user', parts: parts }], generationConfig: { temperature: 0.2 } };
@@ -2801,17 +2868,44 @@
   // [v0.0.3] opts.search: dùng Google Search grounding; nếu Gemini trả 400 (model không hỗ trợ công cụ) thì tự tắt và thử lại.
   const GEMINI_BACKOFF_MS = [2000, 4000, 8000, 15000, 20000, 30000];
   async function callGeminiResilient(prompt, key, token, opts) {
+    opts = opts || {};
     const models = [geminiModel()];
     const fb = geminiFallback();
     if (fb && fb !== models[0]) models.push(fb);
-    const attempts = state.settings.geminiRetries + 1;
-    let search = !!(opts && opts.search);
+    let keys = getGeminiKeys().filter(function (x) { return x.on; });
+    if (!keys.length && key) keys = [{ id: hashText(key), key: key, on: true }];
+    if (!keys.length) throw new Error('Chưa có Gemini API key đang bật.');
+    const pairCount = keys.length * models.length;
+    const attempts = Math.max(1, Math.min(24, pairCount * (state.settings.geminiRetries + 1)));
+    let search = !!opts.search;
     let lastErr = null;
+    const authFailed = new Set();
+    const badPairs = new Set();
+    let cursor = geminiKeyCursor % pairCount;
     for (let i = 0; i < attempts; i++) {
       if (token !== state.waitToken) { const c = new Error('đã huỷ'); c.cancelled = true; throw c; }
-      const model = models[i % models.length];
+      let slot = null;
+      for (let off = 0; off < pairCount; off++) {
+        const idx = (cursor + off) % pairCount;
+        const ki = idx % keys.length, mi = Math.floor(idx / keys.length);
+        const candidate = keys[ki], candidateModel = models[mi];
+        if (authFailed.has(candidate.id) || (geminiKeyCooldowns.get(candidate.id) || 0) > Date.now()) continue;
+        if (badPairs.has(candidate.id + '|' + candidateModel)) continue;
+        slot = { key: candidate, model: candidateModel, idx: idx };
+        break;
+      }
+      if (!slot) {
+        const allAuth = keys.every(function (x) { return authFailed.has(x.id) || (geminiKeyCooldowns.get(x.id) || 0) > Date.now(); });
+        if (allAuth) lastErr = lastErr || new Error('Mọi key đều bị từ chối hoặc đang tạm nghỉ. Kiểm tra danh sách key trong Gemini API.');
+        break;
+      }
+      cursor = (slot.idx + 1) % pairCount;
+      const model = slot.model;
       try {
-        return await callGemini(prompt, key, token, model, search);
+        const result = await callGemini(prompt, slot.key.key, token, model, search);
+        geminiKeyCursor = (keys.findIndex(function (x) { return x.id === slot.key.id; }) + 1) % keys.length;
+        log('Gemini dùng key ' + maskKey(slot.key.key) + ' · ' + (opts.step || 'Answer') + ' · model ' + model + '.');
+        return result;
       } catch (e) {
         if (e && e.cancelled) throw e;
         lastErr = e;
@@ -2820,12 +2914,25 @@
           search = false;
           log('Gemini (' + model + ') từ chối công cụ tra Google (400): thử lại không dùng Search.', 'warn');
           i--;
+          cursor = slot.idx;
           continue;
         }
-        const fatal = st === 400 || st === 401 || st === 403 || (st === 404 && models.length === 1);
-        if (fatal || i === attempts - 1) break;
+        if (st === 401 || st === 403) {
+          authFailed.add(slot.key.id);
+          geminiKeyCooldowns.set(slot.key.id, Date.now() + GEMINI_KEY_COOLDOWN_MS);
+          log('Key ' + maskKey(slot.key.key) + ' bị từ chối (' + st + '); thử key khác.', 'warn');
+          if (keys.every(function (x) { return authFailed.has(x.id); })) break;
+          continue;
+        }
+        if (st === 429) {
+          geminiKeyCooldowns.set(slot.key.id, Date.now() + GEMINI_RPM_COOLDOWN_MS);
+          log('Key ' + maskKey(slot.key.key) + ' gặp 429; tạm nghỉ 30 giây và thử key khác.', 'warn');
+          continue;
+        }
+        if (st === 404) badPairs.add(slot.key.id + '|' + model);
+        if (st === 400 || i === attempts - 1) break;
         const wait = GEMINI_BACKOFF_MS[Math.min(i, GEMINI_BACKOFF_MS.length - 1)];
-        log('Gemini (' + model + ') lỗi' + (st ? ' ' + st : '') + ': ' + truncate((e && e.message) || e, 90) + ' - thử lại sau ' + Math.round(wait / 1000) + 's (lần ' + (i + 2) + '/' + attempts + ').', 'warn');
+        log('Gemini ' + (opts.step || 'Answer') + ' (' + maskKey(slot.key.key) + ' / ' + model + ') lỗi' + (st ? ' ' + st : '') + ': ' + truncate((e && e.message) || e, 90) + ' - thử lại sau ' + Math.round(wait / 1000) + 's (lần ' + (i + 2) + '/' + attempts + ').', 'warn');
         if (!(await sleepToken(wait, token))) { const c = new Error('đã huỷ'); c.cancelled = true; throw c; }
       }
     }
@@ -2835,10 +2942,22 @@
   // ---- Quản lý key & giao diện ----------------------------------------------------
   function renderGeminiBox() {
     if (!ui.geminiInfo) return;
-    const k = getGeminiKey();
-    ui.geminiInfo.textContent = k
-      ? 'Đã lưu key ' + maskKey(k) + ' · model: ' + geminiModel() + (geminiFallback() ? ' (dự phòng: ' + geminiFallback() + ')' : '')
+    const keys = getGeminiKeys();
+    ui.geminiInfo.textContent = keys.length
+      ? keys.filter(function (x) { return x.on; }).length + '/' + keys.length + ' key đang bật · model: ' + geminiModel() + (geminiFallback() ? ' (dự phòng: ' + geminiFallback() + ')' : '')
       : 'Chưa có key. Tạo key tại Google AI Studio rồi dán vào ô trên.';
+    if (!ui.geminiKeyList) return;
+    while (ui.geminiKeyList.firstChild) ui.geminiKeyList.removeChild(ui.geminiKeyList.firstChild);
+    keys.forEach(function (rec) {
+      const label = h('span', { class: 'pab-meta', text: maskKey(rec.key) + ' · ' + geminiKeyStatus(rec) });
+      const toggle = h('input', { type: 'checkbox', checked: rec.on, 'aria-label': 'Bật key ' + maskKey(rec.key), onchange: function (e) {
+        const all = getGeminiKeys();
+        const target = all.filter(function (x) { return x.id === rec.id; })[0];
+        if (target) { target.on = !!e.target.checked; saveGeminiKeys(all); renderGeminiBox(); }
+      } });
+      const remove = h('button', { type: 'button', class: 'pab-btn pab-small', title: 'Xoá key ' + maskKey(rec.key), onclick: function () { removeGeminiKey(rec.id); } }, 'Xoá');
+      ui.geminiKeyList.appendChild(h('div', { class: 'pab-key-row' }, toggle, label, remove));
+    });
   }
   function showGeminiBox() {
     if (!MODALS.gem) return;
@@ -2848,41 +2967,56 @@
   function saveGeminiKey() {
     const k = ui.geminiKeyInput.value.trim();
     if (!k) { setStatus('Ô key đang trống.'); return; }
-    if (/\s/.test(k) || k.length < 20) { setStatus('Key trông không hợp lệ (quá ngắn hoặc có khoảng trắng).'); return; }
-    if (typeof GM_setValue !== 'function') { setStatus('GM_setValue không khả dụng: không lưu được key.'); return; }
-    GM_setValue(GEMINI_KEY_STORE, k);
+    let rec;
+    try { rec = addGeminiKeyValue(k); } catch (e) { setStatus(e.message || String(e)); return; }
     ui.geminiKeyInput.value = '';                // xoá khỏi ô nhập sau khi lưu
     renderGeminiBox();
-    setStatus('Đã lưu Gemini API key (' + maskKey(k) + '). Bấm "Kiểm tra key" để thử.');
-    log('Đã lưu Gemini API key.');
+    setStatus('Đã thêm key ' + maskKey(rec.key) + '. Bấm "Kiểm tra key" để kiểm tra key và model.');
+    log('Đã thêm một Gemini API key vào pool.');
+  }
+  function removeGeminiKey(id) {
+    const keys = getGeminiKeys().filter(function (x) { return x.id !== id; });
+    try { saveGeminiKeys(keys); geminiKeyCooldowns.delete(id); }
+    catch (e) { setStatus('Không xoá được key: ' + ((e && e.message) || e)); return; }
+    renderGeminiBox();
+    setStatus('Đã xoá key khỏi pool.');
+    log('Đã xoá một Gemini API key khỏi pool.');
   }
   function clearGeminiKey() {
-    try { if (typeof GM_setValue === 'function') { GM_setValue(GEMINI_KEY_STORE, ''); GM_setValue(GEMINI_KEY_LEGACY, ''); } } catch (_) { /* bỏ qua */ }
+    try { if (typeof GM_setValue === 'function') { GM_setValue(GEMINI_KEYRING_STORE, '[]'); GM_setValue(GEMINI_KEY_STORE, ''); GM_setValue(GEMINI_KEY_LEGACY, ''); } } catch (_) { /* bỏ qua */ }
     ui.geminiKeyInput.value = '';
     renderGeminiBox();
-    setStatus('Đã xoá Gemini API key.');
-    log('Đã xoá Gemini API key.');
+    setStatus('Đã xoá toàn bộ Gemini API key.');
+    log('Đã xoá toàn bộ Gemini API key.');
   }
-  // Kiểm tra key bằng cách liệt kê model (không tốn token) và cho biết model hiện tại có khả dụng không.
+  // Kiểm tra key bằng cách liệt kê model (không gọi generateContent).
   async function testGeminiKey() {
-    const key = ui.geminiKeyInput.value.trim() || getGeminiKey();   // thử được cả key chưa lưu
-    if (!key) { setStatus('Chưa có key để kiểm tra.'); return; }
-    setStatus('Đang kiểm tra key...');
-    let res;
-    try { res = await geminiRequest('GET', 'models?pageSize=200', key, null); }
-    catch (e) { setStatus('Kiểm tra thất bại: ' + ((e && e.message) || e)); return; }
-    if (res.status < 200 || res.status >= 300) {
-      const msg = geminiHttpError(res.status, res.json, res.raw);
-      setStatus(msg); log(msg, 'warn'); return;
+    const typed = ui.geminiKeyInput.value.trim();
+    const keys = typed ? [{ id: hashText(typed), key: typed, on: true }] : getGeminiKeys().filter(function (x) { return x.on; });
+    if (!keys.length) { setStatus('Chưa có key đang bật để kiểm tra.'); return; }
+    let ok = 0;
+    setStatus('Đang kiểm tra ' + keys.length + ' key (liệt kê model, không tạo nội dung)...');
+    for (let i = 0; i < keys.length; i++) {
+      const rec = keys[i];
+      try {
+        const res = await geminiRequest('GET', 'models?pageSize=200', rec.key, null);
+        if (res.status < 200 || res.status >= 300) {
+          if (res.status === 401 || res.status === 403) geminiKeyCooldowns.set(rec.id, Date.now() + GEMINI_KEY_COOLDOWN_MS);
+          log('Kiểm tra key ' + maskKey(rec.key) + ' thất bại: ' + geminiHttpError(res.status, res.json, res.raw), 'warn');
+          continue;
+        }
+        geminiKeyCooldowns.delete(rec.id);
+        ok++;
+        const names = ((res.json && res.json.models) || [])
+          .filter(function (m) { return (m.supportedGenerationMethods || []).indexOf('generateContent') !== -1; })
+          .map(function (m) { return String(m.name || '').replace(/^models\//, ''); })
+          .filter(function (n) { return /^gemini-/.test(n); });
+        const has = names.indexOf(geminiModel()) !== -1;
+        log('Key ' + maskKey(rec.key) + ' hợp lệ; model chính ' + geminiModel() + (has ? ' có sẵn.' : ' không có trong danh sách.') + ' Model: ' + (names.slice(0, 20).join(', ') || '(trống)'));
+      } catch (e) { log('Kiểm tra key ' + maskKey(rec.key) + ' lỗi: ' + ((e && e.message) || e), 'warn'); }
     }
-    const names = ((res.json && res.json.models) || [])
-      .filter(function (m) { return (m.supportedGenerationMethods || []).indexOf('generateContent') !== -1; })
-      .map(function (m) { return String(m.name || '').replace(/^models\//, ''); })
-      .filter(function (n) { return /^gemini-/.test(n); });
-    const cur = geminiModel();
-    const has = names.indexOf(cur) !== -1;
-    setStatus('Key hợp lệ. ' + (has ? 'Model "' + cur + '" khả dụng.' : 'Model "' + cur + '" không có trong danh sách (đổi tên trong Cài đặt nếu gọi bị lỗi 404).') + ' Danh sách model nằm ở Nhật ký.');
-    log('Model Gemini khả dụng: ' + (names.slice(0, 30).join(', ') || '(không có)'));
+    renderGeminiBox();
+    setStatus('Kiểm tra xong: ' + ok + '/' + keys.length + ' key hợp lệ. Chi tiết ở Nhật ký.');
   }
   function buildGeminiBox() {
     ui.geminiKeyInput = h('input', {
@@ -2890,17 +3024,192 @@
       placeholder: 'Dán Gemini API key', 'aria-label': 'Gemini API key'
     });
     ui.geminiInfo = h('div', { class: 'pab-meta' });
+    ui.geminiKeyList = h('div', { class: 'pab-key-list', 'aria-label': 'Danh sách Gemini API key' });
     const body = h('div', { class: 'pab-dialog-body' },
       h('div', { class: 'pab-sec' },
-        h('div', { class: 'pab-sec-head' }, h('span', { text: 'Gemini API key' })),
+        h('div', { class: 'pab-sec-head' }, h('span', { text: 'Gemini API key pool (tối đa 12)' })),
         ui.geminiKeyInput,
-        ui.geminiInfo),
+        ui.geminiInfo,
+        ui.geminiKeyList),
       h('div', { class: 'pab-grid' },
         button('gemSave', 'Lưu key', 'Lưu Gemini API key', safe('Lưu key', saveGeminiKey), 'pab-primary'),
         button('gemTest', 'Kiểm tra key', 'Kiểm tra key và liệt kê model', safe('Kiểm tra key', testGeminiKey)),
         button('gemClear', 'Xoá key', 'Xoá key đã lưu', safe('Xoá key', clearGeminiKey))),
-      h('p', { class: 'pab-help', text: 'Key chỉ lưu trong bộ nhớ Tampermonkey trên máy này: không nằm trong mã script, không vào log. Lần gọi đầu, Tampermonkey sẽ hỏi cho phép kết nối tới generativelanguage.googleapis.com: chọn Always allow domain.' }));
+      h('p', { class: 'pab-help', text: 'Key được lưu trong Tampermonkey trên máy này; nhật ký chỉ hiện key đã che. Khi key gặp 401/403 hoặc 429, request thử key khác đang bật. Key cũ được tự chuyển vào pool lần đầu.' }));
     return makeModal('gem', 'Gemini API', body, { cls: 'pab-dialog-sm', opener: 'gemini' });
+  }
+
+  // ---- Debug dashboard: lệnh allowlist, không eval/không gửi câu trả lời vào EduNext ----
+  function debugLatestCanvas() {
+    const rows = queryChatRows(currentPanel());
+    for (let r = rows.length - 1; r >= 0; r--) {
+      if (!rows[r].classList.contains('assistant-row')) continue;
+      const list = rows[r].querySelectorAll('canvas');
+      for (let i = list.length - 1; i >= 0; i--) {
+        const cv = list[i];
+        if (!isOwnUI(cv) && isVisible(cv) && cv.width >= 40 && cv.height >= 20) return cv;
+      }
+    }
+    return null;
+  }
+  function debugCanvasUrl(canvas) {
+    const raw = canvas && (canvas.getAttribute('data-ndg-img-url') || '') || '';
+    try { const u = new URL(raw, location.href); return u.host + u.pathname.slice(0, 100); } catch (_) { return raw ? truncate(raw.split('?')[0], 100) : '(không thấy URL nguồn)'; }
+  }
+  function debugCanvasProbe(canvas) {
+    if (!canvas) return { found: false, reason: 'Không thấy canvas chat mới nhất.' };
+    let exportResult = 'chưa thử';
+    try { const data = canvas.toDataURL('image/png'); exportResult = 'đọc được (' + data.length + ' ký tự)'; }
+    catch (e) { exportResult = 'bị chặn: ' + ((e && e.name) || 'Error') + ' — ' + truncate((e && e.message) || String(e), 120); }
+    return {
+      found: true,
+      selector: suggestSelector(canvas),
+      size: canvas.width + '×' + canvas.height,
+      export: exportResult,
+      dataUrlChars: (canvas.getAttribute('data-ndg-dataurl') || '').length,
+      source: debugCanvasUrl(canvas),
+      reactTextChars: (canvas.getAttribute('data-ndg-text') || '').length,
+      hook: (typeof unsafeWindow !== 'undefined' && unsafeWindow.__ndgBridgeV7) ? 'main-world bridge active' : 'main-world bridge flag not found'
+    };
+  }
+  function debugLatestFound() {
+    const previousCanvasData = state.canvasData;
+    try { return detectQuestion() || {}; }
+    catch (e) { return { error: (e && e.message) || String(e) }; }
+    finally { state.canvasData = previousCanvasData; }
+  }
+  function debugLatestAssistantRow() {
+    const rows = queryChatRows(currentPanel());
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (rows[i].classList.contains('assistant-row')) return rows[i];
+    }
+    return null;
+  }
+  function debugKatexScan() {
+    const row = debugLatestAssistantRow();
+    if (!row) return { found: false, reason: 'Không thấy assistant-row mới nhất.' };
+    const nodes = row.querySelectorAll('.katex');
+    const formulas = [];
+    for (let i = 0; i < nodes.length && i < 20; i++) {
+      const tex = extractKatexText(nodes[i]);
+      const annotation = nodes[i].querySelector('annotation[encoding="application/x-tex"]');
+      formulas.push({ index: i + 1, source: annotation ? 'TeX annotation' : 'MathML/DOM fallback', text: truncate(tex, 500) });
+    }
+    return { found: true, row: suggestSelector(row), katexCount: nodes.length, formulas: formulas,
+      extractedRowText: truncate(extractRowCombinedText(row), 6000) };
+  }
+  function debugReadyDetect() {
+    const row = debugLatestAssistantRow();
+    if (!row) return { found: false, reason: 'Không thấy assistant-row mới nhất.' };
+    const button = findReadyActionButton(row);
+    const markers = scanMarkers({});
+    return { found: true, row: suggestSelector(row), buttonFound: !!button,
+      buttonLabel: button ? truncate(controlLabel(button), 120) : '',
+      readyMarkerFound: !!(markers && markers.readyAny), autoReadyEnabled: !!state.settings.autoReady,
+      configuredReply: state.settings.readyReply };
+  }
+  function debugCommandHelp() {
+    return [
+      'help                         — Liệt kê cú pháp',
+      'status                       — Trạng thái scanner/model/key count (không lộ key)',
+      'scan                         — Chạy detectQuestion, không hỏi Gemini/không gửi',
+      'scan.text                    — Chạy riêng bộ quét chữ/KaTeX',
+      'katex.inspect                — Kiểm tra TeX/MathML và text trích từ assistant-row mới nhất',
+      'canvas.probe                 — Kiểm tra canvas, dataURL, URL nguồn, hook và toDataURL',
+      'canvas.main                  — Gọi đường lấy canvas chính, chỉ cập nhật state.canvasData',
+      'keys.list                    — Liệt kê key đã che và trạng thái cooldown',
+      'keys.test                    — Kiểm tra key đang bật bằng danh sách model',
+      'ready.detect                 — Kiểm tra nút/chữ Sẵn sàng, không bấm hoặc gửi',
+      'rebuttal.detect              — Kiểm tra pattern Canvas + aside sau đáp án đã gửi',
+      'verify.preview               — Xem prompt verify, không gọi API',
+      'verify.run                   — Chạy verify nếu pattern khớp; không gửi đáp án'
+    ].join('\n');
+  }
+  function debugKeyList() {
+    return getGeminiKeys().map(function (x, i) {
+      return (i + 1) + '. ' + maskKey(x.key) + ' · ' + (x.on ? 'bật' : 'tắt') + ' · ' + geminiKeyStatus(x);
+    }).join('\n') || '(chưa có key)';
+  }
+  async function executeDebugCommand(raw) {
+    const cmd = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!cmd || cmd === 'help') return debugCommandHelp();
+    if (!state.settings.debugMode) return 'Debug mode đang tắt. Mở Cài đặt > Debug mode, bật chế độ rồi bấm Lưu.';
+    if (cmd === 'status') {
+      const keys = getGeminiKeys();
+      return JSON.stringify({ version: VERSION, phase: state.phase, running: state.running, afkAnswers: state.afk ? state.afk.count : 0,
+        questionHash: state.scannedHash || '', model: geminiModel(), fallbackModel: geminiFallback(), keyCount: keys.filter(function (x) { return x.on; }).length,
+        verifyOnRebuttal: state.settings.verifyOnRebuttal }, null, 2);
+    }
+    if (cmd === 'keys.list') return debugKeyList();
+    if (cmd === 'canvas.probe') return JSON.stringify(debugCanvasProbe(debugLatestCanvas()), null, 2);
+    if (state.running) return 'Đang chạy AFK. Dừng scanner trước khi chạy lệnh có thể gọi API hoặc thay đổi state.';
+    if (cmd === 'katex.inspect') return JSON.stringify(debugKatexScan(), null, 2);
+    if (cmd === 'ready.detect') return JSON.stringify(debugReadyDetect(), null, 2);
+    if (cmd === 'scan') {
+      const f = debugLatestFound();
+      return JSON.stringify({ found: !!f.text, error: f.error || '', source: f.source || '', text: truncate(f.text || '', 5000),
+        hasCanvas: !!f.canvasEl, canvasSelector: f.canvasEl ? suggestSelector(f.canvasEl) : '', hasAsideHint: !!f.hasAsideHint }, null, 2);
+    }
+    if (cmd === 'scan.text') {
+      const f = detectQuestionByText();
+      return JSON.stringify({ found: !!(f && f.text), error: f && f.error || '', source: f && f.source || '',
+        text: truncate(f && f.text || '', 5000), selector: f && f.el ? suggestSelector(f.el) : '' }, null, 2);
+    }
+    if (cmd === 'canvas.main') {
+      const cv = debugLatestCanvas();
+      if (!cv) return 'Không thấy canvas chat mới nhất.';
+      state.canvasData = await ensureCanvasBase64(cv);
+      return JSON.stringify({ found: !!state.canvasData, chars: state.canvasData.length, probe: debugCanvasProbe(cv) }, null, 2);
+    }
+    if (cmd === 'keys.test') {
+      const typedKey = ui.geminiKeyInput.value;
+      ui.geminiKeyInput.value = '';
+      try { await testGeminiKey(); return state.statusMsg; }
+      finally { ui.geminiKeyInput.value = typedKey; }
+    }
+    if (cmd === 'rebuttal.detect' || cmd === 'verify.preview' || cmd === 'verify.run') {
+      const found = debugLatestFound(), last = state.afk && state.afk.lastSent;
+      const info = canvasHintRebuttalInfo(found, last);
+      if (cmd === 'rebuttal.detect') return JSON.stringify({ matched: info.matched, reason: info.reason, hintLines: info.lines, hint: info.hint,
+        previousAnswer: last ? truncate(last.answer, 300) : '(không có đáp án gửi gần nhất trong lượt AFK này)' }, null, 2);
+      if (!last) return 'Không có đáp án đã gửi trong lượt AFK hiện tại để dựng verify.';
+      const ctx = buildContext(last.rootQuestion || last.question, { deep: true });
+      const prompt = buildRebuttalVerifyPrompt(last.rootQuestion || last.question, last.answer, info.hint || (found.text || ''), ctx);
+      if (cmd === 'verify.preview') return prompt;
+      if (!info.matched) return 'Chưa chạy verify: pattern không khớp (' + info.reason + ').';
+      const cv = found.canvasEl || debugLatestCanvas();
+      if (cv) state.canvasData = await ensureCanvasBase64(cv);
+      const tok = ++state.waitToken;
+      const result = await verifyRejectedAnswer(last, info.hint || found.text || '', ctx, tok);
+      return JSON.stringify({ ok: result.ok, reason: result.reason || '', answer: result.answer || '', raw: result.raw || '' }, null, 2);
+    }
+    return 'Lệnh không hợp lệ: ' + cmd + '\nGõ help để xem danh sách lệnh.';
+  }
+  async function runDebugCommand() {
+    if (!ui.debugCommand || !ui.debugOutput) return;
+    const raw = ui.debugCommand.value;
+    const cmd = raw.trim();
+    ui.debugOutput.value = '[' + new Date().toLocaleTimeString() + '] ' + cmd + '\nĐang chạy...';
+    try { ui.debugOutput.value = '[' + new Date().toLocaleTimeString() + '] ' + cmd + '\n' + await executeDebugCommand(cmd); }
+    catch (e) { ui.debugOutput.value = '[' + new Date().toLocaleTimeString() + '] ' + cmd + '\nLỗi: ' + ((e && e.message) || String(e)); }
+  }
+  function showDebugBox() {
+    if (!MODALS.debug) return;
+    if (!state.settings.debugMode) { setStatus('Bật Debug mode trong Cài đặt rồi bấm Lưu để mở Dashboard.'); openSettings(); return; }
+    if (ui.debugOutput && !ui.debugOutput.value) ui.debugOutput.value = debugCommandHelp();
+    openModal('debug', ui.debugCommand);
+  }
+  function buildDebugBox() {
+    ui.debugCommand = h('input', { class: 'pab-in', type: 'text', spellcheck: 'false', autocomplete: 'off', placeholder: 'Nhập lệnh, ví dụ: canvas.probe', 'aria-label': 'Lệnh debug', onkeydown: function (e) { if (e.key === 'Enter') { e.preventDefault(); safe('Debug command', runDebugCommand)(); } } });
+    ui.debugOutput = h('textarea', { class: 'pab-ta pab-debug-output', rows: 15, readonly: true, spellcheck: 'false', 'aria-label': 'Kết quả debug' });
+    const controls = h('div', { class: 'pab-grid' },
+      button('debugRun', 'Chạy lệnh', 'Chạy một lệnh debug allowlist; không gửi đáp án vào EduNext', safe('Debug command', runDebugCommand), 'pab-primary'),
+      button('debugClear', 'Xoá kết quả', 'Xoá kết quả debug hiện tại', function () { ui.debugOutput.value = ''; }),
+      button('debugHelp', 'Danh sách lệnh', 'Hiện cú pháp và danh sách lệnh', function () { ui.debugOutput.value = debugCommandHelp(); }));
+    const body = h('div', { class: 'pab-dialog-body' },
+      h('p', { class: 'pab-help', text: 'Lệnh được giới hạn trong danh sách allowlist; không chạy JavaScript tùy ý. Lệnh verify có thể gọi Gemini nhưng không gửi câu trả lời vào chat. Dừng AFK trước khi chạy lệnh kiểm tra.' }),
+      ui.debugCommand, controls, ui.debugOutput);
+    return makeModal('debug', 'Debug Dashboard', body, { cls: 'pab-dialog-debug', opener: 'debug' });
   }
 
   // ===========================================================================
@@ -3287,7 +3596,7 @@
       '  |  Tự gửi: ' + (state.settings.autoSubmit ? 'BẬT' : 'TẮT') +
       (state.afk ? '  |  Đã trả lời: ' + state.afk.count : '') +
       (state.settings.autoNextLesson ? '  |  Bài: ' + (state.running ? Math.min(state.lessons.done + 1, state.settings.maxLessons) : state.lessons.done) + '/' + state.settings.maxLessons : '') +
-      (state.settings.debug ? '  |  Debug' : ''));
+      (state.settings.debugMode ? '  |  Debug mode' + (state.settings.debug ? ' · log chi tiết' : '') : ''));
     const q = ui.question.value;
     let qMeta = q.length + ' ký tự' + (state.questionInfo ? ' - ' + state.questionInfo : '');
     if (state.settings.debug && state.scannedHash) qMeta += ' - hash ' + state.scannedHash;
@@ -3307,6 +3616,7 @@
     }
     setIfChanged(ui.response, 'value', state.fullResponse);
     ui.buttons.start.classList.toggle('pab-active', state.running);
+    if (ui.buttons.debug) setIfChanged(ui.buttons.debug, 'hidden', !state.settings.debugMode);
     const text = state.logs.slice(-40).join('\n');
     if (ui.log.textContent !== text) { ui.log.textContent = text; ui.log.scrollTop = ui.log.scrollHeight; }
   }
@@ -3398,6 +3708,11 @@
       R + ' .pab-check input{margin:2px 0 0;flex:none}',
       R + ' .pab-actions{display:flex;gap:6px;flex-wrap:wrap}',
       R + ' .pab-dialog.pab-dialog-sm{width:min(440px,100%)}',
+      R + ' .pab-dialog.pab-dialog-debug{width:min(780px,100%)}',
+      R + ' textarea.pab-debug-output{min-height:240px;resize:vertical;font:11px/1.45 ui-monospace,Consolas,monospace;white-space:pre;tab-size:2}',
+      R + ' .pab-key-list{display:flex;flex-direction:column;gap:5px;max-height:190px;overflow:auto}',
+      R + ' .pab-key-row{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:6px;padding:5px 7px;border:1px solid rgba(var(--pab-border-rgb),.75);border-radius:6px}',
+      R + ' .pab-key-row .pab-meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       R + ' .pab-modal{position:fixed;top:0;right:0;bottom:0;left:0;display:flex;align-items:center;justify-content:center;padding:12px;background:rgba(6,9,15,.62)}',
       R + ' .pab-dialog{position:relative;display:flex;flex-direction:column;width:min(560px,100%);max-height:100%;background:rgb(var(--pab-bg-rgb));color:rgb(var(--pab-text-rgb));border:1px solid rgb(var(--pab-border-rgb));border-radius:8px;box-shadow:var(--pab-shadow);overflow:hidden}',
       R + ' .pab-dialog-head,' + R + ' .pab-dialog-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:rgba(var(--pab-head-rgb),var(--pab-surface-alpha));color:rgb(var(--pab-head-text-rgb));flex:none}',
@@ -3506,6 +3821,7 @@
       button('stop', 'Dừng', 'Stop: dừng AFK và huỷ yêu cầu Gemini đang chờ', safe('Dừng', stopWatching)),
       button('scan', 'Quét', 'Scan: quét lại câu hỏi ngay', safe('Quét', function () { return scanQuestion(); })),
       button('gemini', 'Gemini API', 'Gemini API: nhập / quản lý key', function () { showGeminiBox(); }),
+      button('debug', 'Debug', 'Debug Dashboard: kiểm tra scan, canvas, key và verify', function () { showDebugBox(); }),
       button('settings', 'Cài đặt', 'Settings: mở cài đặt', function () { openSettings(); }),
       button('promptEditor', 'Prompt Editor', 'Prompt Editor: soạn Môn học, Câu hỏi, Đáp án, Ngữ cảnh và cài đặt prompt nâng cao', function () { openPromptEditor(); }));
 
@@ -3513,6 +3829,7 @@
     buildSettings();
     buildGeminiBox();
     buildPromptEditor();
+    buildDebugBox();
 
     const help = h('details', {},
       h('summary', { text: 'Hướng dẫn nhanh' }),
@@ -3523,9 +3840,9 @@
       h('p', { class: 'pab-help', text: 'Tự dừng khi thấy lời nhắn kết thúc buổi học, khi chatbot không ra câu mới trong thời gian chờ, khi Gemini lỗi liên tục, khi một câu bị hỏi lại quá số lần cho phép, hoặc khi đạt giới hạn số câu.' }),
       h('p', { class: 'pab-help', text: 'Tự chuyển bài (tuỳ chọn trong Cài đặt): hết buổi học thì bấm "Bài tiếp theo", tối đa N bài mỗi lần chạy. Nếu không thấy nút, đặt Next Lesson Selector trong Cài đặt (lấy selector bằng DevTools).' }),
       h('p', { class: 'pab-help', text: 'Script chỉ gửi tin nhắn trả lời trong khung chat. Nó không bao giờ bấm Nộp bài, Hoàn thành, Kết thúc hay Câu tiếp theo. Muốn tự bấm gửi: tắt "Tự gửi" trong Cài đặt, script sẽ chỉ điền.' }),
-      h('p', { class: 'pab-help', text: 'Không dò được phần tử? Mở Cài đặt, bật Debug rồi bấm Quét: log sẽ gợi ý selector để dán vào.' }));
+      h('p', { class: 'pab-help', text: 'Muốn dùng công cụ chẩn đoán: mở Cài đặt > Debug mode, bật chế độ rồi bấm Lưu. Nút Debug sẽ hiện trên màn chính. Bật thêm "Debug: ghi chi tiết cách dò phần tử vào log" nếu cần nhật ký selector chi tiết.' }));
 
-    // [giao diện gọn] Màn hình chính: trạng thái, 6 nút, nhật ký. Prompt Editor, Cài đặt và Gemini API là các hộp thoại (MODALS).
+    // [giao diện gọn] Màn hình chính: trạng thái, 6 nút cơ bản, nút Debug tuỳ chọn, nhật ký.
     ui.body = h('div', { class: 'pab-body' },
       h('div', { class: 'pab-info' }, ui.status, ui.flags),
       ui.confirmBox, controls,
@@ -3539,7 +3856,7 @@
 
     const minBtn = h('button', { type: 'button', class: 'pab-btn pab-small', title: 'Thu gọn/mở rộng', 'aria-label': 'Thu gọn hoặc mở rộng', onclick: function () { ui.body.hidden = !ui.body.hidden; } }, '−');
     ui.head = h('div', { class: 'pab-head' }, ui.dot, h('span', { class: 'pab-title', text: APP + ' v' + VERSION }), ui.phase, minBtn);
-    ui.root = h('div', { id: ROOT_ID, role: 'region', 'aria-label': APP }, ui.head, ui.body, MODALS.pe.overlay, MODALS.set.overlay, MODALS.gem.overlay);
+    ui.root = h('div', { id: ROOT_ID, role: 'region', 'aria-label': APP }, ui.head, ui.body, MODALS.pe.overlay, MODALS.set.overlay, MODALS.gem.overlay, MODALS.debug.overlay);
     document.body.appendChild(ui.root);
     applyTheme();
     initDrag(ui.head, ui.root);
@@ -4037,10 +4354,22 @@
   function buildSettings() {
     const themeSection = buildThemeSection();
     const form = h('div', { class: 'pab-form' });
-    SETTINGS_SCHEMA.forEach(function (f) { if (!isPromptKey(f.key)) form.appendChild(buildField(f)); });
+    SETTINGS_SCHEMA.forEach(function (f) {
+      if (!isPromptKey(f.key) && f.key !== 'debugMode' && f.key !== 'debug') form.appendChild(buildField(f));
+    });
+    const debugModeSchema = SETTINGS_SCHEMA.filter(function (f) { return f.key === 'debugMode'; })[0];
+    const debugLogSchema = SETTINGS_SCHEMA.filter(function (f) { return f.key === 'debug'; })[0];
+    const debugModeField = buildField(debugModeSchema);
+    const debugLogField = buildField(debugLogSchema);
+    const debugSection = h('details', { class: 'pab-adv pab-debug-settings' },
+      h('summary', { text: 'Debug mode' }),
+      h('div', { class: 'pab-adv-body' }, debugModeField, debugLogField));
+    ui.fields.debugMode.addEventListener('change', syncDebugSettingsForm);
+    syncDebugSettingsForm();
     const body = h('div', { class: 'pab-dialog-body' },
       themeSection,
       form,
+      debugSection,
       h('p', { class: 'pab-help', text: 'Đổi selector xong hãy bấm Lưu rồi bấm Quét để thử. Để trống một selector để quay lại tự dò. Selector phải là CSS hợp lệ (querySelector). Các cài đặt về prompt/ngữ cảnh nằm trong Prompt Editor.' }));
     return makeModal('set', 'Cài đặt (Settings)', body, {
       opener: 'settings',
@@ -4172,6 +4501,12 @@
       if (f.type === 'bool') el.checked = !!state.settings[f.key];
       else el.value = String(state.settings[f.key]);
     });
+    syncDebugSettingsForm();
+  }
+  function syncDebugSettingsForm() {
+    const row = ui.fields.debug && ui.fields.debug.closest('.pab-check');
+    const enabled = !!(ui.fields.debugMode && ui.fields.debugMode.checked);
+    if (row) row.hidden = !enabled;
   }
   function saveSettingsFromForm(keys) {
     const only = Array.isArray(keys) ? keys : null;
@@ -4283,6 +4618,7 @@
       tries: new Map(),              // hash -> số lần đã trả lời câu này
       given: new Map(),              // hash -> các đáp án đã gửi (nếu chatbot hỏi lại thì coi là chưa đúng)
       redo: new Map(),               // [v1.1.0] hash -> số lần đã tự làm lại sau khi bị phản bác (quá maxSameQuestionTries)
+      lastSent: null,                // câu + đáp án cuối đã gửi thành công; dùng cho verify khi Edunext phản bác
       qa: [],                        // [v0.0.3] các cặp { q, a } đã trả lời trong bài này (đưa vào ngữ cảnh)
       lastStatus: '',
       readyDone: state.readyDone,    // các lời hỏi "sẵn sàng" đã trả lời (theo nút chữ trong trang; dùng chung giữa các lần chạy)
@@ -5007,6 +5343,60 @@
     }
   }
 
+  // Pattern Edunext đã xác nhận với người dùng: sau một đáp án gửi thành công, lượt phản hồi mới có Canvas và aside gợi ý chữ bên dưới.
+  // Dựa trên cấu trúc DOM của cùng assistant-row, không gọi Gemini/regex ngôn ngữ để phân loại lượt phản bác.
+  function canvasHintRebuttalInfo(found, lastSent) {
+    const out = { matched: false, hint: '', lines: 0, reason: 'không có canvas' };
+    const canvas = found && found.canvasEl;
+    if (!canvas) return out;
+    out.reason = 'không có đáp án đã gửi trước đó';
+    if (!lastSent || !lastSent.answer || !lastSent.question) return out;
+    const row = canvas.closest && canvas.closest('.assistant-row');
+    if (!row) { out.reason = 'canvas không nằm trong .assistant-row'; return out; }
+    if (lastSent.userRow && !isStrictlyAfter(lastSent.userRow, row)) { out.reason = 'assistant-row không nằm sau câu trả lời đã gửi'; return out; }
+    const asides = row.querySelectorAll('.qd-aside, [data-testid="question-decomposition"]');
+    let aside = null;
+    for (let i = 0; i < asides.length; i++) {
+      if (isVisible(asides[i]) && isStrictlyAfter(canvas, asides[i])) { aside = asides[i]; break; }
+    }
+    if (!aside) { out.reason = 'không thấy aside gợi ý nằm sau canvas'; return out; }
+    const text = cleanScannedText(extractText(aside));
+    const lines = text.split(/\n+/).map(function (x) { return collapseWs(x); }).filter(function (x) { return x.length >= 3; });
+    out.hint = text.slice(0, 1200);
+    out.lines = lines.length;
+    if (text.length < 8) { out.reason = 'aside gợi ý rỗng/quá ngắn'; return out; }
+    // Số dòng chỉ là chẩn đoán: DOM có thể gộp/ngắt khác nhau theo phiên bản trang và độ rộng cửa sổ.
+    if (text.length > 1600) { out.reason = 'aside vượt ngưỡng văn bản gợi ý'; return out; }
+    out.matched = true;
+    out.reason = 'canvas + aside gợi ý chữ (' + (lines.length || 1) + ' dòng DOM) sau đáp án đã gửi';
+    return out;
+  }
+
+  function buildRebuttalVerifyPrompt(question, candidate, feedback, ctx) {
+    const subj = subjectPrompt();
+    let p = 'Bạn là giáo viên đang xem lại một đáp án vừa bị hệ thống bài tập phản bác. Hãy tự giải lại câu hỏi từ đầu, dùng gợi ý/nhận xét mới làm dữ kiện, rồi đối chiếu với đáp án cũ. Không mặc định chatbot hay đáp án cũ đúng.\n\n';
+    if (subj) p += subj + '\n\n';
+    if (ctx && ctx.text) p += 'NGỮ CẢNH BÀI HỌC:\n' + ctx.text + '\n\n';
+    p += 'CÂU HỎI GỐC:\n' + question + '\n\nĐÁP ÁN ĐÃ BỊ PHẢN BÁC:\n' + candidate + '\n\n' +
+      'PHẢN HỒI/GỢI Ý MỚI CỦA EDUNEXT:\n' + (feedback || '(không trích được chữ; xem ảnh Canvas đính kèm)') + '\n\n' +
+      'Trả về đúng hai dòng:\nKết luận: SAI hoặc ĐÚNG\nĐáp án: <đáp án cuối cùng sau khi tự giải lại, ngắn gọn, một dòng>. Nếu đề là trắc nghiệm, ghi đúng chữ cái và nội dung phương án.';
+    return p;
+  }
+
+  async function verifyRejectedAnswer(lastSent, feedback, ctx, token) {
+    const question = lastSent.rootQuestion || lastSent.question;
+    const prompt = buildRebuttalVerifyPrompt(question, lastSent.answer, feedback, ctx);
+    const raw = await callGeminiResilient(prompt, getGeminiKey(), token, { step: 'Verify sau phản bác', search: false });
+    const ex = extractAnswer(raw, question);
+    const rejected = /kết\s*luận\s*[:：]\s*\**\s*(?:sai|incorrect|wrong)/iu.test(raw);
+    const finalAnswer = (ex && ex.answer || '').trim();
+    const same = collapseWs(finalAnswer).toLowerCase() === collapseWs(lastSent.answer).toLowerCase();
+    if (!rejected || !finalAnswer || same || NO_CONTEXT_REPLY_RE.test(finalAnswer)) {
+      return { ok: false, raw: raw, reason: !rejected ? 'Gemini không kết luận đáp án cũ sai' : (!finalAnswer ? 'không trích được đáp án sửa' : (same ? 'đáp án sửa trùng đáp án cũ' : 'câu trả lời thiếu ngữ cảnh')) };
+    }
+    return { ok: true, raw: raw, answer: finalAnswer };
+  }
+
   function collectRejectedAnswers(found, hash, a) {
     const rejected = [];
     const addAns = function (ans) {
@@ -5230,7 +5620,22 @@
 
     if (state.scannedHash !== hash) handleNewQuestion(found, hash);
     const prior = collectRejectedAnswers(found, hash, a);
-    const isRebutted = !!redoRound || prior.length > 0 || !!found.hasAsideHint || REBUTTAL_CUE_RE.test(found.text);
+    const rebuttalPattern = canvasHintRebuttalInfo(found, a.lastSent);
+    const verifyPattern = !!(s.verifyOnRebuttal && rebuttalPattern.matched && a.lastSent);
+    let rebuttalRootHash = '', rebuttalRootQuestion = '', structuralRedoRound = 0;
+    if (verifyPattern) {
+      rebuttalRootHash = a.lastSent.rootHash || a.lastSent.hash;
+      rebuttalRootQuestion = a.lastSent.rootQuestion || a.lastSent.question;
+      structuralRedoRound = (a.redo.get(rebuttalRootHash) || 0) + 1;
+      if (structuralRedoRound > s.maxRedoRounds) {
+        endAfk('paused', 'Edunext tiếp tục phản bác sau ' + s.maxRedoRounds + ' lần verify/sửa. Đã tạm dừng để bạn kiểm tra.');
+        return;
+      }
+      log('Nhận diện pattern phản bác: ' + rebuttalPattern.reason + '. Sẽ verify đáp án vừa gửi; chưa gửi câu trả lời mới.');
+    } else if (state.settings.debug && found.canvasEl) {
+      dlog('Pattern phản bác: không khớp (' + rebuttalPattern.reason + ').');
+    }
+    const isRebutted = !!redoRound || verifyPattern || prior.length > 0 || !!found.hasAsideHint || REBUTTAL_CUE_RE.test(found.text);
     if (isRebutted) {
       log('Phát hiện câu hỏi đang làm lại (đáp án cũ bị báo sai: ' + (prior.join('; ') || 'chưa rõ') + ') -> Ghép Gợi ý + Ngữ cảnh sâu để sửa sai.', 'warn');
     }
@@ -5245,6 +5650,26 @@
 
     const hasDomQuestionBox = !found.canvasEl && HAS_QUESTION_BOX_RE.test(found.text);
     let ex = null, text = '', hint = '', ctxRefused = 0;
+    if (verifyPattern) {
+      const vtok = ++state.waitToken;
+      setPhase('waiting', 'AFK: Edunext có Canvas + gợi ý; đang kiểm tra đáp án cũ...');
+      try {
+        const vr = await verifyRejectedAnswer(a.lastSent, rebuttalPattern.hint || found.text, ctx, vtok);
+        if (token !== state.afkToken || vtok !== state.waitToken) return;
+        if (vr.ok) {
+          ex = { answer: vr.answer, source: 'labeled', uncertain: false };
+          text = vr.raw;
+          log('Verify xác nhận đáp án cũ sai; lấy đáp án sửa: ' + truncate(vr.answer, 100), 'warn');
+        } else {
+          hint = 'Đáp án trước đã bị Edunext phản bác. Hãy giải lại câu hỏi từ đầu, dùng gợi ý mới; không lặp lại đáp án cũ nếu chưa có căn cứ.';
+          log('Verify chưa đưa được đáp án sửa (' + vr.reason + '); chuyển sang luồng trả lời/làm lại hiện có.', 'warn');
+        }
+      } catch (e) {
+        if (e && e.cancelled) return;
+        hint = 'Đáp án trước đã bị Edunext phản bác. Hãy giải lại câu hỏi từ đầu và dùng gợi ý mới.';
+        log('Verify sau phản bác lỗi: ' + ((e && e.message) || e) + '; tiếp tục luồng làm lại hiện có.', 'warn');
+      }
+    }
     for (let attempt = 0; attempt < 3 && !ex; attempt++) {
       const tok = ++state.waitToken;
       setPhase('waiting', 'AFK: đang hỏi Gemini' + (state.canvasData ? ' (kèm ảnh Canvas)' : '') + (isRebutted ? ' [sửa sai]' : '') + (attempt ? ' (lần ' + (attempt + 1) + ')' : '') + (search ? ' + tra Google' : '') + '...');
@@ -5263,6 +5688,11 @@
 
       const cand = extractAnswer(text, found.text);
       const ansTrim = (cand && cand.answer ? cand.answer : '').trim();
+
+      if (NO_QUESTION_REPLY_RE.test(ansTrim)) {
+        ex = cand;
+        break;
+      }
 
       if (/^_*END(?:_LESSON)?_*$/i.test(ansTrim) || (ansTrim.length < 90 && END_LESSON_SIGNAL_RE.test(ansTrim))) {
         if (hasDomQuestionBox || found.hasAsideHint) {
@@ -5381,6 +5811,23 @@
       if (!r.ok) { endAfk('paused', 'Đã điền nhưng chưa gửi được (' + r.error + '). Hãy bấm gửi tay rồi bấm Bắt đầu lại.'); return; }
       log('Đã gửi câu trả lời bằng ' + r.how + ': ' + truncate(given, 60));
     }
+    let sentUserRow = null;
+    if (s.autoSubmit) {
+      const afterRows = queryChatRows(currentPanel());
+      for (let i = afterRows.length - 1; i >= 0; i--) {
+        if (afterRows[i].classList.contains('user-row')) { sentUserRow = afterRows[i]; break; }
+      }
+      if (rebuttalRootHash) a.redo.set(rebuttalRootHash, structuralRedoRound);
+      a.lastSent = {
+        hash: hash,
+        question: found.text,
+        rootHash: rebuttalRootHash || hash,
+        rootQuestion: rebuttalRootQuestion || found.text,
+        answer: given,
+        sentAt: Date.now(),
+        userRow: sentUserRow
+      };
+    } else a.lastSent = null;
     state.handledEls.add(questionAnchor(found));
     a.count++;
     a.tries.set(hash, tries + 1);

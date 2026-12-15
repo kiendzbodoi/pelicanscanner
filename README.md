@@ -1,39 +1,35 @@
 # pelicanscanner
 
-> A lightweight, AI-powered browser assistant that solves on-screen questions in seconds through a clean chatbox interface—powered by the Gemini API and Tampermonkey.
+> Tampermonkey userscript for scanning Edunext chat questions and sending answers through the Gemini API.
 
 ![Tampermonkey](https://img.shields.io/badge/Tampermonkey-Required-00485B?style=flat-square&logo=tampermonkey&logoColor=white)
 ![Gemini API](https://img.shields.io/badge/Powered%20by-Gemini%20API-4285F4?style=flat-square&logo=googlegemini&logoColor=white)
-![Version](https://img.shields.io/badge/Version-1.2.0-success?style=flat-square)
+![Version](https://img.shields.io/badge/Version-1.0.0-success?style=flat-square)
 
 ---
 
 ## Features
 
-* **Dual Gemini API Architecture:** Uses two separate Gemini API keys for faster and more reliable results—one dedicated to **image scanning and OCR**, and the other focused on **generating and double-checking answers**.
-* **Instant Canvas OCR & Auto-Solve:** Automatically captures on-screen images via HTML5 Canvas, extracts text using Gemini OCR, and delivers accurate answers as soon as you click ready.
-* **Customizable Chatbox UI:** Personalize your workspace by changing the interface theme colors or uploading your own custom background image.
+* Scans Edunext chat questions from text, KaTeX, and Canvas-backed messages.
+* Supports a pool of up to 12 Gemini API keys and rotates to another enabled key after authentication or quota errors.
+* Can verify and revise an answer after Edunext responds with the known Canvas-plus-hint pattern.
+* Includes a Debug Dashboard for checking question scanning, KaTeX extraction, Canvas access, ready controls, keys, and rebuttal detection. Enable **Settings → Debug mode** to show it.
+* Supports customizable chatbox themes and backgrounds.
 
----
+## Requirements
 
-## Prerequisites
-
-Before installing, make sure you have:
-1. A Chromium-based browser (Chrome, Edge, Brave, etc.) with the **[Tampermonkey](https://www.tampermonkey.net/)** extension installed.
-2. **Two valid Google Gemini API keys** (available via [Google AI Studio](https://aistudio.google.com/)).
-
----
+1. A Chromium-based browser such as Chrome or Edge, with the [Tampermonkey extension](https://www.tampermonkey.net/) installed.
+2. At least one Gemini API key from [Google AI Studio](https://aistudio.google.com/). Additional keys are optional.
+3. Access to an Edunext page on a supported domain, including `fsc-edunext.fpt.edu.vn`.
 
 ## Installation
 
-1. **Download the Script:** Open `pelicanscanner-v1.2.0.txt` from the `main` branch of this repository and copy its contents (or download the raw file).
-2. **Open Tampermonkey:** Click the Tampermonkey icon in your browser toolbar and open the **Dashboard**.
-3. **Import the Script:** Go to the **Utilities** tab, import/upload the `.txt` file (or paste the code into a new userscript), and click **Save**.
-4. **Configure Your API Keys:** Open your target web page, launch the PelicanScanner chatbox, and enter your two Gemini API keys when prompted.
-
----
+1. Download [pelicanscanner.user.js](https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/pelicanscanner.user.js).
+2. Open the Tampermonkey Dashboard and install the downloaded userscript (or paste its contents into a new userscript).
+3. Open the Edunext page, open PelicanScanner’s **Gemini API** panel, and add at least one key.
+4. To use diagnostics, open **Settings → Debug mode**, enable it, and save. The **Debug** button will appear on the main panel.
 
 ## Credits
 
-* **Original Creator:** [ndglol](https://github.com/ndglol) — for developing the initial source code and core concept.
-* **Current Maintainer:** [kiendzbodoi](https://github.com/kiendzbodoi) — for ongoing fixes, updates, and maintenance.
+* **Original Creator:** [ndglol](https://github.com/ndglol) — initial source code and core concept.
+* **Current Maintainer:** [kiendzbodoi](https://github.com/kiendzbodoi) — ongoing fixes and maintenance.
