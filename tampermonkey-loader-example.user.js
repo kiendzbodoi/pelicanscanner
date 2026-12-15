@@ -7,8 +7,8 @@
 // @match        https://fsc-edunext.fpt.edu.vn/*
 // @match        https://fu-edunext.fpt.edu.vn/*
 // @match        https://edunext.fpt.edu.vn/*
-// @updateURL    https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/pelicanscanner.user.js
-// @downloadURL  https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/pelicanscanner.user.js
+// @updateURL    https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/tampermonkey-loader-example.user.js
+// @downloadURL  https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/tampermonkey-loader-example.user.js
 // @run-at       document-start
 // @noframes
 // @grant        unsafeWindow
@@ -22,4 +22,5 @@
 // @grant        GM_xmlhttpRequest
 // @connect      generativelanguage.googleapis.com
 // @connect      *
+// @require      https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/pelicanscanner.user.js
 // ==/UserScript==
