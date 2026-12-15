@@ -24,7 +24,7 @@
 
 ## Installation
 
-1. Download [pelicanscanner.user.js](https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/pelicanscanner.user.js).
+1. Download [pelicanscanner.user.js](https://raw.githubusercontent.com/kiendzbodoi/pelicanscanner/main/pelicanscanner.user.js). (If you already install Tampermonkey properly, it should be installed itself and you can skip step 2)
 2. Open the Tampermonkey Dashboard and install the downloaded userscript (or paste its contents into a new userscript).
 3. Open the Edunext page, open PelicanScanner’s **Gemini API** panel, and add at least one key.
 4. To use diagnostics, open **Settings → Debug mode**, enable it, and save. The **Debug** button will appear on the main panel.
