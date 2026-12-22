@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         pelicanscanner 
 // @namespace    https://github.com/kiendzbodoi/pelicanscanner
-// @version      1.0.0
+// @version      1.1.0
 // @description  Tampermonkey metadata for PelicanScanner; source script: pelicanscanner.user.js.
 // @author       ndglol (modded by kiennpt)
 // @match        https://fsc-edunext.fpt.edu.vn/*

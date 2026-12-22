@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         pelicanscanner
 // @namespace    https://github.com/kiendzbodoi/pelicanscanner
-// @version      1.0.0
+// @version      1.1.0
 // @description  An AI auto-answer software for Edunext which auto answers questions on FlipClassroom. Works using Gemini API, available for Edunext (FU and FSC version only.)
 // @author       ndglol (modded by kiennpt)
 // @match        https://fsc-edunext.fpt.edu.vn/*
@@ -84,6 +84,11 @@
  *  [v2.12.2] Sửa vị trí nút: Edunext đặt nút trong .feedback-container, là phần tử riêng dưới .chat-messages,
  *     không nằm trong .assistant-row. Tìm nút ở feedback-container gắn sau tin nhắn assistant mới nhất.
  *  [v2.12.3] Chuyển namespace và URL cập nhật/tải xuống sang repository kiendzbodoi/pelicanscanner.
+ *  [v1.1.0] Mở rộng tùy chỉnh giao diện cho TRANG EDUNEXT (tách riêng với theme popup):
+ *   - Preset Dark Mode xám tối trung tính + điểm nhấn xanh dịu (#3b82f6), công tắc Mặc định / Dark Mode / Custom.
+ *   - Chỉnh trực tiếp CSS Custom Properties (--pe-*) theo 7 nhóm thành phần (dựa trên DOM thật EduNext), chống FOUC tại document-start.
+ *   - Ảnh nền trang: hỗ trợ HTTPS (fallback GM_xmlhttpRequest khi bị CSP chặn) + ảnh local nén <= 700KB (lưu kèm profile khi <= 300KB).
+ *   - Bảo vệ tuyệt đối <canvas>, <img>, <video>, không dùng filter: invert(1), không chạm logic quét/Gemini API.
  *
  * CÁCH HOẠT ĐỘNG (bấm "Bắt đầu"):
  *  quét thẻ "Câu hỏi" mới nhất -> đợi chatbot viết xong (chữ đứng yên) -> ghép NGỮ CẢNH bài học ->
@@ -111,12 +116,17 @@
   // §1  HẰNG SỐ & CÀI ĐẶT MẶC ĐỊNH
   // ===========================================================================
   const APP = "pelicanscanner";
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const ROOT_ID = 'ndg-edunext-ai-scanner-root';
+  const PAGE_THEME_STYLE_ID = 'ndg-edunext-page-theme-style';
   const STORE_KEY = 'ndgEdunextScanner.settings.v1';
-  const THEME_STORE_KEY = 'ndgEdunextScanner.theme.v1';       // tuỳ biến giao diện (sáng / tối / custom RGB & ảnh nền)
+  const THEME_STORE_KEY = 'ndgEdunextScanner.theme.v1';       // tuỳ biến giao diện popup + cấu hình trang EduNext (schema v2)
+  const PAGE_BG_STORE_KEY = 'ndgEdunextScanner.pageBgData.v1'; // ảnh nền local của trang EduNext (tách riêng để nhẹ lúc document-start)
   const THEME_PROFILES_KEY = 'ndgEdunextScanner.themeProfiles.v1'; // danh sách hồ sơ giao diện custom đã lưu
+  const THEME_SCHEMA_VERSION = 2;
   const MAX_THEME_PROFILES = 30;                              // số hồ sơ giao diện custom tối đa
+  const PAGE_BG_MAX_BYTES = 700 * 1024;                       // giới hạn ảnh nền local toàn trang sau nén (~700 KB)
+  const PAGE_BG_PROFILE_MAX_BYTES = 300 * 1024;               // chỉ lưu kèm ảnh nền local vào profile/JSON khi <= 300 KB
   const CONTEXT_STORE_KEY = 'ndgEdunextScanner.context.v1';   // ngữ cảnh tự dán, lưu riêng cho từng trang
   const HANDOFF_KEY = 'ndgEdunextScanner.handoff.v1';         // sessionStorage: giữ trạng thái khi trang tải lại lúc chuyển bài
   const RESUME_WINDOW_MS = 120000;   // sau khi bấm "Bài tiếp theo", trang phải tải lại và chạy tiếp trong chừng này ms
@@ -365,13 +375,143 @@
     })
   });
 
+  // ---- Cấu hình giao diện TRANG EDUNEXT (tách riêng với theme popup #ndg-edunext-ai-scanner-root) ----
+  // Preset Dark Mode xám tối trung tính + điểm nhấn xanh dịu (#3b82f6); bất biến (không bị xoá khi reset custom).
+  const PAGE_THEME_PRESETS = Object.freeze({
+    darkGray: Object.freeze({
+      pageBg: '#121212',
+      pageBgAlt: '#181818',
+      surface: '#1e1e1e',
+      surfaceElevated: '#2a2a2a',
+      headerBg: '#202020',
+      sidebarBg: '#202020',
+      textPrimary: '#e4e4e7',
+      textSecondary: '#a1a1aa',
+      textLink: '#60a5fa',
+      border: '#363636',
+      divider: '#3f3f46',
+      accent: '#3b82f6',
+      accentHover: '#60a5fa',
+      accentActive: '#2563eb',
+      accentText: '#ffffff',
+      btnBg: '#2a2a2a',
+      btnHover: '#363636',
+      btnText: '#e4e4e7',
+      chatBg: '#181818',
+      assistantBg: '#222222',
+      userBg: '#2e2e2e',
+      questionBg: '#242424',
+      asideBg: '#1f1f1f',
+      feedbackBg: '#1e1e1e',
+      inputBg: '#181818',
+      inputText: '#e4e4e7',
+      inputPlaceholder: '#71717a',
+      inputBorder: '#3f3f46',
+      inputFocus: '#3b82f6',
+      overlayColor: '#121212'
+    })
+  });
+  const PAGE_THEME_GROUPS = Object.freeze([
+    {
+      id: 'page',
+      title: '1. Nền trang chính',
+      fields: [
+        { key: 'pageBg', label: 'Nền trang gốc (html/body)' },
+        { key: 'pageBgAlt', label: 'Nền vùng nội dung chính' }
+      ]
+    },
+    {
+      id: 'surface',
+      title: '2. Bề mặt card, panel, sidebar & header',
+      fields: [
+        { key: 'surface', label: 'Card / panel mặc định' },
+        { key: 'surfaceElevated', label: 'Bề mặt nổi / hover / modal' },
+        { key: 'headerBg', label: 'Header / thanh tab' },
+        { key: 'sidebarBg', label: 'Sidebar trái / chọn học kỳ' }
+      ]
+    },
+    {
+      id: 'text',
+      title: '3. Chữ chính, chữ phụ & liên kết',
+      fields: [
+        { key: 'textPrimary', label: 'Chữ chính' },
+        { key: 'textSecondary', label: 'Chữ phụ / chú thích' },
+        { key: 'textLink', label: 'Màu liên kết (link)' }
+      ]
+    },
+    {
+      id: 'border',
+      title: '4. Viền & đường phân cách',
+      fields: [
+        { key: 'border', label: 'Viền card / khung' },
+        { key: 'divider', label: 'Đường kẻ / divider' }
+      ]
+    },
+    {
+      id: 'accent',
+      title: '5. Màu nhấn & nút bấm',
+      fields: [
+        { key: 'accent', label: 'Màu nhấn chính (accent)' },
+        { key: 'accentHover', label: 'Accent khi di chuột (hover)' },
+        { key: 'accentActive', label: 'Accent khi nhấn (active)' },
+        { key: 'accentText', label: 'Chữ trên nút accent' },
+        { key: 'btnBg', label: 'Nền nút thường' },
+        { key: 'btnHover', label: 'Nền nút thường khi hover' },
+        { key: 'btnText', label: 'Chữ nút thường' }
+      ]
+    },
+    {
+      id: 'chat',
+      title: '6. Khung chat & câu hỏi',
+      fields: [
+        { key: 'chatBg', label: 'Nền khung chat' },
+        { key: 'assistantBg', label: 'Tin nhắn chatbot' },
+        { key: 'userBg', label: 'Tin nhắn học sinh' },
+        { key: 'questionBg', label: 'Khối câu hỏi bài tập' },
+        { key: 'asideBg', label: 'Khối gợi ý (aside)' },
+        { key: 'feedbackBg', label: 'Khay nút phản hồi / Sẵn sàng' }
+      ]
+    },
+    {
+      id: 'input',
+      title: '7. Ô nhập liệu & tìm kiếm',
+      fields: [
+        { key: 'inputBg', label: 'Nền ô nhập liệu' },
+        { key: 'inputText', label: 'Chữ ô nhập liệu' },
+        { key: 'inputPlaceholder', label: 'Chữ gợi ý (placeholder)' },
+        { key: 'inputBorder', label: 'Viền ô nhập liệu' },
+        { key: 'inputFocus', label: 'Viền khi focus' }
+      ]
+    }
+  ]);
+  const PAGE_BG_DEFAULTS = Object.freeze({
+    source: '',
+    type: 'none', // none | url | local
+    overlayOpacity: 55,
+    surfaceOpacity: 88,
+    blur: 4,
+    size: 'cover', // cover | contain
+    position: 'center center',
+    attachment: 'fixed' // fixed | scroll
+  });
+  const PAGE_BG_POSITIONS = Object.freeze([
+    { value: 'center center', label: 'Giữa (center)' },
+    { value: 'top center', label: 'Trên - giữa (top)' },
+    { value: 'bottom center', label: 'Dưới - giữa (bottom)' },
+    { value: 'left center', label: 'Trái (left)' },
+    { value: 'right center', label: 'Phải (right)' }
+  ]);
+
   // ===========================================================================
   // §2  TRẠNG THÁI (một nơi duy nhất, không có biến toàn cục rời rạc)
   // ===========================================================================
   const state = {
     settings: Object.assign({}, DEFAULTS),
-    theme: null,                   // cấu hình giao diện (mode: dark | light | custom, colors RGB, bgImage, bgBlur, bgOpacity, panelAlpha, activeProfileId)
+    theme: null,                   // cấu hình giao diện popup + page (schema v2)
     themeProfiles: [],             // danh sách hồ sơ giao diện custom đã lưu (hỗ trợ tạo/chuyển đổi/import/export)
+    pageBgData: '',                // dữ liệu ảnh nền local của trang EduNext (lưu ở PAGE_BG_STORE_KEY)
+    pageBgResolvedUrl: '',         // URL đã xác thực hoặc blob/data URL fallback sau khi vượt CSP
+    pageBgStatus: '',              // thông báo trạng thái nạp ảnh nền trang (ok / fallback / error)
     phase: 'idle',                 // idle | running | scanning | ready | waiting | captured | filling | submitting | stopped | done | paused
     statusMsg: 'Sẵn sàng. Bấm Bắt đầu để chạy AFK, hoặc Quét để quét thử.',
     running: false,                // vòng AFK/theo dõi đang chạy?
@@ -504,8 +644,73 @@
   function safeCssBgUrl(raw) {
     const s = String(raw || '').trim();
     if (!s) return '';
-    if (!/^(?:data:image\/[a-zA-Z0-9.+-]+;base64,|https?:\/\/)/i.test(s)) return '';
+    if (!/^(?:data:image\/[a-zA-Z0-9.+-]+;base64,|https?:\/\/|blob:https?:\/\/)/i.test(s)) return '';
     return s.replace(/[\r\n\0]/g, '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  }
+  function safePageHex(raw, fallback) {
+    const s = String(raw || '').trim();
+    const m = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (!m) return fallback;
+    if (m[1].length === 3) {
+      return '#' + m[1].split('').map(function (c) { return c + c; }).join('').toLowerCase();
+    }
+    return '#' + m[1].toLowerCase();
+  }
+  function hexToRgbTriplet(hex, fallback) {
+    const rgb = hexToRgb(safePageHex(hex, fallback || '#1e1e1e')) || [30, 30, 30];
+    return rgb[0] + ',' + rgb[1] + ',' + rgb[2];
+  }
+  function estimateDataUrlBytes(dataUrl) {
+    const s = String(dataUrl || '');
+    const idx = s.indexOf(';base64,');
+    if (idx === -1) return 0;
+    const b64 = s.slice(idx + 8).replace(/\s+/g, '');
+    const pad = b64.endsWith('==') ? 2 : (b64.endsWith('=') ? 1 : 0);
+    return Math.max(0, Math.floor((b64.length * 3) / 4) - pad);
+  }
+  function clonePageColors(src) {
+    const base = PAGE_THEME_PRESETS.darkGray;
+    const out = {};
+    Object.keys(base).forEach(function (k) {
+      out[k] = safePageHex(src && src[k], base[k]);
+    });
+    return out;
+  }
+  function sanitizePageBg(raw) {
+    raw = raw && typeof raw === 'object' ? raw : {};
+    const validPos = PAGE_BG_POSITIONS.some(function (p) { return p.value === raw.position; });
+    const srcRaw = String(raw.source || '').trim();
+    let type = (raw.type === 'url' || raw.type === 'local' || raw.type === 'none') ? raw.type : 'none';
+    let source = '';
+    if (type === 'url' || (!raw.type && /^https:\/\//i.test(srcRaw))) {
+      if (/^https:\/\//i.test(srcRaw)) { type = 'url'; source = srcRaw.slice(0, 2000); }
+      else { type = 'none'; source = ''; }
+    } else if (type === 'local') {
+      // Ảnh local thực tế lưu ở PAGE_BG_STORE_KEY để theme.v1 luôn nhỏ gọn; chỉ giữ source rỗng nếu chỉ là metadata.
+      source = '';
+    } else {
+      type = 'none';
+      source = '';
+    }
+    return {
+      source: source,
+      type: type,
+      overlayOpacity: clampNum(raw.overlayOpacity, 0, 95, PAGE_BG_DEFAULTS.overlayOpacity),
+      surfaceOpacity: clampNum(raw.surfaceOpacity, 35, 100, PAGE_BG_DEFAULTS.surfaceOpacity),
+      blur: clampNum(raw.blur, 0, 24, PAGE_BG_DEFAULTS.blur),
+      size: raw.size === 'contain' ? 'contain' : 'cover',
+      position: validPos ? raw.position : PAGE_BG_DEFAULTS.position,
+      attachment: raw.attachment === 'scroll' ? 'scroll' : 'fixed'
+    };
+  }
+  function sanitizePageTheme(raw) {
+    raw = raw && typeof raw === 'object' ? raw : {};
+    const mode = (raw.mode === 'dark' || raw.mode === 'custom' || raw.mode === 'off') ? raw.mode : 'off';
+    return {
+      mode: mode,
+      colors: clonePageColors(raw.colors || PAGE_THEME_PRESETS.darkGray),
+      bg: sanitizePageBg(raw.bg)
+    };
   }
   function sanitizeTheme(raw) {
     raw = raw && typeof raw === 'object' ? raw : {};
@@ -514,15 +719,35 @@
     const colors = cloneRgbPalette(raw.colors || baseColors);
     const bgRaw = String(raw.bgImage || '').trim();
     const bgImage = /^(?:data:image\/[a-zA-Z0-9.+-]+;base64,|https?:\/\/)/i.test(bgRaw) ? bgRaw.slice(0, 2500000) : '';
+    // Migration tự động từ schema v1 (không có .page) -> giữ nguyên theme popup, để page.mode = 'off' (không tự đổi màu trang cũ)
+    const page = sanitizePageTheme(raw.page);
     return {
+      schemaVersion: THEME_SCHEMA_VERSION,
       mode: mode,
       colors: colors,
       bgImage: bgImage,
       bgBlur: clampNum(raw.bgBlur, 0, 24, 0),
       bgOpacity: clampNum(raw.bgOpacity, 0, 100, 45),
       panelAlpha: clampNum(raw.panelAlpha, 30, 100, 80),
-      activeProfileId: String(raw.activeProfileId || '').trim().slice(0, 64)
+      activeProfileId: String(raw.activeProfileId || '').trim().slice(0, 64),
+      page: page
     };
+  }
+  function loadPageBgData() {
+    try {
+      if (typeof GM_getValue !== 'function') return '';
+      const raw = String(GM_getValue(PAGE_BG_STORE_KEY, '') || '').trim();
+      if (!raw || !/^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(raw)) return '';
+      if (estimateDataUrlBytes(raw) > PAGE_BG_MAX_BYTES * 1.15) return '';
+      return raw;
+    } catch (e) { logError('Đọc ảnh nền trang', e); return ''; }
+  }
+  function persistPageBgData(dataUrl) {
+    try {
+      if (typeof GM_setValue !== 'function') return false;
+      GM_setValue(PAGE_BG_STORE_KEY, dataUrl ? String(dataUrl) : '');
+      return true;
+    } catch (e) { logError('Lưu ảnh nền trang', e); return false; }
   }
   function loadTheme() {
     let saved = {};
@@ -533,6 +758,7 @@
       }
     } catch (e) { logError('Đọc giao diện', e); }
     state.theme = sanitizeTheme(saved);
+    state.pageBgData = state.theme.page.bg.type === 'local' ? loadPageBgData() : '';
   }
   function persistTheme() {
     try {
@@ -547,7 +773,21 @@
     const fallbackId = 'tp_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7) + (idx ? '_' + idx : '');
     const id = String(raw.id || fallbackId).trim().slice(0, 64) || fallbackId;
     const name = collapseWs(String(raw.name || '')).slice(0, 60) || ('Hồ sơ ' + ((idx || 0) + 1));
-    return {
+    let pageOut = null;
+    if (raw.page && typeof raw.page === 'object') {
+      const sp = sanitizePageTheme(raw.page);
+      let bgInline = '';
+      if (sp.bg.type === 'local' && typeof raw.page.bgData === 'string' && /^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(raw.page.bgData)) {
+        if (estimateDataUrlBytes(raw.page.bgData) <= PAGE_BG_PROFILE_MAX_BYTES) bgInline = raw.page.bgData;
+      }
+      pageOut = {
+        mode: sp.mode,
+        colors: sp.colors,
+        bg: sp.bg,
+        bgData: bgInline
+      };
+    }
+    const prof = {
       id: id,
       name: name,
       colors: base.colors,
@@ -557,6 +797,8 @@
       panelAlpha: base.panelAlpha,
       updatedAt: Number(raw.updatedAt) || Date.now()
     };
+    if (pageOut) prof.page = pageOut;
+    return prof;
   }
   function loadThemeProfiles() {
     let list = [];
@@ -603,6 +845,20 @@
   }
   function applyThemeProfile(profile) {
     if (!profile) return;
+    // Hồ sơ mới khôi phục cả popup và trang; hồ sơ cũ giữ nguyên giao diện trang.
+    const hasPage = !!profile.page;
+    const page = hasPage ? sanitizePageTheme(profile.page) : (state.theme && state.theme.page);
+    let missingPageImage = false;
+    if (hasPage) {
+      const data = String(profile.page.bgData || '');
+      state.pageBgData = page.bg.type === 'local' && /^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(data) && estimateDataUrlBytes(data) <= PAGE_BG_PROFILE_MAX_BYTES ? data : '';
+      if (page.bg.type === 'local' && !state.pageBgData) {
+        page.bg.type = 'none';
+        missingPageImage = true;
+      }
+      persistPageBgData(state.pageBgData);
+      state.pageBgStatus = missingPageImage ? 'Hồ sơ không chứa ảnh nền local.' : '';
+    }
     state.theme = sanitizeTheme({
       mode: 'custom',
       colors: cloneRgbPalette(profile.colors),
@@ -610,10 +866,13 @@
       bgBlur: profile.bgBlur,
       bgOpacity: profile.bgOpacity,
       panelAlpha: profile.panelAlpha,
-      activeProfileId: profile.id
+      activeProfileId: profile.id,
+      page: page
     });
     applyTheme();
+    if (hasPage) applyPageTheme(true);
     persistTheme();
+    return missingPageImage;
   }
   function slugifyFileName(name) {
     const s = nfc(String(name || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd')
@@ -702,6 +961,441 @@
     st.setProperty('--pab-surface-alpha', String(sAlpha));
     st.setProperty('--pab-btn-alpha', String(hasBg ? Math.min(1, sAlpha + 0.1) : 1));
   }
+
+  // ---- Engine CSS cho TRANG EDUNEXT (bám DOM thật, chống FOUC, bảo vệ <canvas>/<img>/<video>) ----
+  const pageBgUrlCache = new Map();
+  let pageBgLoadSeq = 0;
+  let pageThemeStyleInjected = false;
+
+  const PAGE_THEME_CSS = (function buildPageThemeCSS() {
+    const T = 'html[data-pe-theme="dark"],html[data-pe-theme="custom"]';
+    const BG = 'html[data-pe-theme="dark"][data-pe-has-bg="1"],html[data-pe-theme="custom"][data-pe-has-bg="1"]';
+    const NOT_OWN = ':not(#' + ROOT_ID + '):not(#' + ROOT_ID + ' *)';
+    const pageRule = function (selectors, declarations, pseudo) {
+      return selectors.split(',').map(function (s) {
+        return 'html[data-pe-theme] ' + s.trim() + NOT_OWN + (pseudo || '');
+      }).join(',') + '{' + declarations + '}';
+    };
+    const scopedRule = function (selectors, declarations, pseudo) {
+      const scoped = ['.class-detail-page', '.chat-popup', '.homepage-layout'].map(function (scope) {
+        return selectors.split(',').map(function (s) { return scope + ' ' + s.trim(); }).join(',');
+      }).join(',');
+      return pageRule(scoped, declarations, pseudo);
+    };
+    const detailRule = function (selectors, declarations) {
+      return pageRule(selectors.split(',').map(function (s) {
+        return '.class-detail-page ' + s.trim();
+      }).join(','), declarations);
+    };
+    return [
+      // Chế độ nền & thanh cuộn tối dịu (không dùng filter: invert)
+      'html[data-pe-theme="dark"],html[data-pe-theme="custom"]{color-scheme:dark;background-color:var(--pe-page-bg,#121212)!important;color:var(--pe-text-primary,#e4e4e7)}',
+      'html[data-pe-theme="dark"] body,html[data-pe-theme="custom"] body{background-color:transparent!important;color:var(--pe-text-primary,#e4e4e7)}',
+      // Lớp ảnh nền & overlay tách biệt (z-index âm, pointer-events:none, không bọc quanh <canvas>)
+      'html[data-pe-has-bg="1"]::before{content:"";position:fixed;inset:-32px;z-index:-2;pointer-events:none;background-image:var(--pe-bg-img,none);background-size:var(--pe-bg-size,cover);background-position:var(--pe-bg-pos,center center);background-repeat:no-repeat;filter:blur(var(--pe-bg-blur,0px));transform:translateZ(0);will-change:transform}',
+      'html[data-pe-has-bg="1"][data-pe-bg-attach="scroll"]::before{position:absolute;min-height:100%;inset:0}',
+      'html[data-pe-has-bg="1"]::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background-color:rgba(var(--pe-overlay-rgb,18,18,18),var(--pe-overlay-opacity,0.55))}',
+      // Vùng khung chính EduNext (khi có ảnh nền -> cho phép nhìn xuyên qua nền ngoài)
+      'html[data-pe-theme="dark"] .main-layout,html[data-pe-theme="custom"] .main-layout,' +
+      'html[data-pe-theme="dark"] .content-navigation,html[data-pe-theme="custom"] .content-navigation,' +
+      'html[data-pe-theme="dark"] .site-main,html[data-pe-theme="custom"] .site-main,' +
+      'html[data-pe-theme="dark"] .homepage-layout,html[data-pe-theme="custom"] .homepage-layout,' +
+      'html[data-pe-theme="dark"] .homepage-left-container,html[data-pe-theme="custom"] .homepage-left-container,' +
+      'html[data-pe-theme="dark"] .cl-container,html[data-pe-theme="custom"] .cl-container,' +
+      'html[data-pe-theme="dark"] .cl-content,html[data-pe-theme="custom"] .cl-content,' +
+      'html[data-pe-theme="dark"] .cl-course-list,html[data-pe-theme="custom"] .cl-course-list,' +
+      'html[data-pe-theme="dark"] [role="tabpanel"],html[data-pe-theme="custom"] [role="tabpanel"]{' +
+      'background-color:rgba(var(--pe-page-bg-alt-rgb,24,24,24),var(--pe-page-shell-alpha,1));color:var(--pe-text-primary,#e4e4e7)}',
+      'html[data-pe-has-bg="1"] .main-layout,html[data-pe-has-bg="1"] .content-navigation,html[data-pe-has-bg="1"] .site-main,html[data-pe-has-bg="1"] .homepage-layout,html[data-pe-has-bg="1"] .homepage-left-container,html[data-pe-has-bg="1"] .cl-container,html[data-pe-has-bg="1"] .cl-content,html[data-pe-has-bg="1"] .cl-course-list,html[data-pe-has-bg="1"] [role="tabpanel"]{background-color:transparent!important}',
+      // Sidebar trái (react-pro-sidebar: dùng class semantic, bỏ qua hash .css-*)
+      'html[data-pe-theme="dark"] .left-navigation,html[data-pe-theme="custom"] .left-navigation,' +
+      'html[data-pe-theme="dark"] .ps-sidebar-container,html[data-pe-theme="custom"] .ps-sidebar-container,' +
+      'html[data-pe-theme="dark"] .ps-menu-root,html[data-pe-theme="custom"] .ps-menu-root{' +
+      'background-color:rgba(var(--pe-sidebar-rgb,32,32,32),var(--pe-surface-alpha,1))!important;color:var(--pe-text-primary,#e4e4e7);border-right:1px solid var(--pe-divider,#3f3f46)}',
+      'html[data-pe-theme="dark"] .ps-menu-button,html[data-pe-theme="custom"] .ps-menu-button{color:var(--pe-text-secondary,#a1a1aa)!important;background-color:transparent!important}',
+      'html[data-pe-theme="dark"] .ps-menu-button:hover,html[data-pe-theme="custom"] .ps-menu-button:hover{background-color:var(--pe-surface-elevated,#2a2a2a)!important;color:var(--pe-text-primary,#e4e4e7)!important}',
+      // Header & thanh tabs (MUI Tabs semantic)
+      'html[data-pe-theme="dark"] .edu-tabs-header,html[data-pe-theme="custom"] .edu-tabs-header,' +
+      'html[data-pe-theme="dark"] .MuiTabs-root,html[data-pe-theme="custom"] .MuiTabs-root,' +
+      'html[data-pe-theme="dark"] .w-chat-header,html[data-pe-theme="custom"] .w-chat-header{' +
+      'background-color:rgba(var(--pe-header-rgb,32,32,32),var(--pe-surface-alpha,1))!important;border-bottom:1px solid var(--pe-divider,#3f3f46);color:var(--pe-text-primary,#e4e4e7)}',
+      'html[data-pe-theme="dark"] .MuiTab-root,html[data-pe-theme="custom"] .MuiTab-root{color:var(--pe-text-secondary,#a1a1aa)!important}',
+      'html[data-pe-theme="dark"] .MuiTab-root.Mui-selected,html[data-pe-theme="custom"] .MuiTab-root.Mui-selected{color:var(--pe-accent-hover,#60a5fa)!important}',
+      'html[data-pe-theme="dark"] .MuiTabs-indicator,html[data-pe-theme="custom"] .MuiTabs-indicator{background-color:var(--pe-accent,#3b82f6)!important}',
+      // Course list header, notice, semester sidebar
+      'html[data-pe-theme="dark"] .cl-header__title,html[data-pe-theme="custom"] .cl-header__title,' +
+      'html[data-pe-theme="dark"] .cl-semester-nav__title,html[data-pe-theme="custom"] .cl-semester-nav__title,' +
+      'html[data-pe-theme="dark"] .cl-card__title,html[data-pe-theme="custom"] .cl-card__title{color:var(--pe-text-primary,#e4e4e7)!important}',
+      'html[data-pe-theme="dark"] .cl-header__greeting,html[data-pe-theme="custom"] .cl-header__greeting,' +
+      'html[data-pe-theme="dark"] .cl-semester-nav__group-title,html[data-pe-theme="custom"] .cl-semester-nav__group-title,' +
+      'html[data-pe-theme="dark"] .cl-semester-nav__full-name,html[data-pe-theme="custom"] .cl-semester-nav__full-name,' +
+      'html[data-pe-theme="dark"] .cl-card__code,html[data-pe-theme="custom"] .cl-card__code,' +
+      'html[data-pe-theme="dark"] .cl-card__meta,html[data-pe-theme="custom"] .cl-card__meta{color:var(--pe-text-secondary,#a1a1aa)!important}',
+      'html[data-pe-theme="dark"] .cl-notice,html[data-pe-theme="custom"] .cl-notice{background-color:rgba(var(--pe-surface-rgb,30,30,30),var(--pe-surface-alpha,1))!important;border:1px solid var(--pe-border,#363636)!important;color:var(--pe-text-secondary,#a1a1aa)!important}',
+      'html[data-pe-theme="dark"] .cl-semester-nav,html[data-pe-theme="custom"] .cl-semester-nav{background-color:rgba(var(--pe-sidebar-rgb,32,32,32),var(--pe-surface-alpha,1))!important;border:1px solid var(--pe-border,#363636)!important;color:var(--pe-text-primary,#e4e4e7)}',
+      'html[data-pe-theme="dark"] .cl-semester-nav__count,html[data-pe-theme="custom"] .cl-semester-nav__count{background-color:var(--pe-surface-elevated,#2a2a2a)!important;color:var(--pe-text-secondary,#a1a1aa)!important}',
+      'html[data-pe-theme="dark"] .cl-semester-nav__item,html[data-pe-theme="custom"] .cl-semester-nav__item{background-color:transparent!important;color:var(--pe-text-secondary,#a1a1aa)!important;border-color:transparent!important}',
+      'html[data-pe-theme="dark"] .cl-semester-nav__item:hover,html[data-pe-theme="custom"] .cl-semester-nav__item:hover{background-color:var(--pe-surface-elevated,#2a2a2a)!important;color:var(--pe-text-primary,#e4e4e7)!important}',
+      'html[data-pe-theme="dark"] .cl-semester-nav__item--active,html[data-pe-theme="custom"] .cl-semester-nav__item--active{background-color:rgba(var(--pe-accent-rgb,59,130,246),0.16)!important;color:var(--pe-accent-hover,#60a5fa)!important;border-color:var(--pe-accent,#3b82f6)!important}',
+      'html[data-pe-theme="dark"] .cl-semester-nav__current,html[data-pe-theme="custom"] .cl-semester-nav__current{background-color:var(--pe-accent,#3b82f6)!important}',
+      // Course cards
+      'html[data-pe-theme="dark"] .cl-card,html[data-pe-theme="custom"] .cl-card,' +
+      'html[data-pe-theme="dark"] [role="dialog"]' + NOT_OWN + ',html[data-pe-theme="custom"] [role="dialog"]' + NOT_OWN + ',' +
+      'html[data-pe-theme="dark"] .MuiPaper-root' + NOT_OWN + ',html[data-pe-theme="custom"] .MuiPaper-root' + NOT_OWN + '{' +
+      'background-color:rgba(var(--pe-surface-rgb,30,30,30),var(--pe-surface-alpha,1))!important;border-color:var(--pe-border,#363636)!important;color:var(--pe-text-primary,#e4e4e7)}',
+      'html[data-pe-theme="dark"] .cl-card:hover,html[data-pe-theme="custom"] .cl-card:hover{border-color:var(--pe-accent,#3b82f6)!important}',
+      'html[data-pe-theme="dark"] .cl-card__footer,html[data-pe-theme="custom"] .cl-card__footer{background-color:rgba(var(--pe-elevated-rgb,42,42,42),var(--pe-surface-alpha,1))!important;border-top:1px solid var(--pe-divider,#3f3f46)!important}',
+      'html[data-pe-theme="dark"] .cl-card__badge,html[data-pe-theme="custom"] .cl-card__badge{background-color:rgba(var(--pe-accent-rgb,59,130,246),0.18)!important;color:var(--pe-accent-hover,#60a5fa)!important;border-color:rgba(var(--pe-accent-rgb,59,130,246),0.35)!important}',
+      'html[data-pe-theme="dark"] .cl-card__icon,html[data-pe-theme="custom"] .cl-card__icon{background-color:var(--pe-surface-elevated,#2a2a2a)!important;color:var(--pe-text-primary,#e4e4e7)!important}',
+      'html[data-pe-theme="dark"] .cl-card__arrow,html[data-pe-theme="custom"] .cl-card__arrow{color:var(--pe-text-secondary,#a1a1aa)!important}',
+      'html[data-pe-theme="dark"] .cl-card__chat-btn,html[data-pe-theme="custom"] .cl-card__chat-btn{background-color:transparent!important;border-color:var(--pe-border,#363636)!important}',
+      'html[data-pe-theme="dark"] .cl-card__chat-btn:hover,html[data-pe-theme="custom"] .cl-card__chat-btn:hover{background-color:var(--pe-surface-elevated,#2a2a2a)!important}',
+      // Divider, đường kẻ & bảng
+      scopedRule('hr', 'border-color:var(--pe-divider)!important'),
+      scopedRule('table', 'color:var(--pe-text-primary);border-color:var(--pe-divider)'),
+      scopedRule('th', 'background-color:rgba(var(--pe-elevated-rgb),var(--pe-surface-alpha,1))!important;border-color:var(--pe-divider)!important'),
+      scopedRule('td', 'border-color:var(--pe-border)!important'),
+      // Liên kết
+      scopedRule('a', 'color:var(--pe-text-link)'),
+      // Nút bấm & màu nhấn (accent)
+      'html[data-pe-theme="dark"] .edu-button,html[data-pe-theme="custom"] .edu-button,' +
+      'html[data-pe-theme="dark"] .cl-btn-refresh,html[data-pe-theme="custom"] .cl-btn-refresh,' +
+      'html[data-pe-theme="dark"] .MuiButton-containedPrimary' + NOT_OWN + ',html[data-pe-theme="custom"] .MuiButton-containedPrimary' + NOT_OWN + '{' +
+      'background-color:var(--pe-accent,#3b82f6)!important;color:var(--pe-accent-text,#ffffff)!important;border-color:var(--pe-accent,#3b82f6)!important}',
+      'html[data-pe-theme="dark"] .edu-button:hover,html[data-pe-theme="custom"] .edu-button:hover,' +
+      'html[data-pe-theme="dark"] .cl-btn-refresh:hover,html[data-pe-theme="custom"] .cl-btn-refresh:hover,' +
+      'html[data-pe-theme="dark"] .MuiButton-containedPrimary:hover' + NOT_OWN + ',html[data-pe-theme="custom"] .MuiButton-containedPrimary:hover' + NOT_OWN + '{' +
+      'background-color:var(--pe-accent-hover,#60a5fa)!important}',
+      'html[data-pe-theme="dark"] .edu-button:active,html[data-pe-theme="custom"] .edu-button:active,' +
+      'html[data-pe-theme="dark"] .MuiButton-containedPrimary:active' + NOT_OWN + ',html[data-pe-theme="custom"] .MuiButton-containedPrimary:active' + NOT_OWN + '{' +
+      'background-color:var(--pe-accent-active,#2563eb)!important}',
+      'html[data-pe-theme="dark"] .right-panel-toggle,html[data-pe-theme="custom"] .right-panel-toggle,' +
+      'html[data-pe-theme="dark"] .MuiButton-outlined' + NOT_OWN + ',html[data-pe-theme="custom"] .MuiButton-outlined' + NOT_OWN + '{' +
+      'background-color:var(--pe-btn-bg,#2a2a2a)!important;color:var(--pe-btn-text,#e4e4e7)!important;border-color:var(--pe-border,#363636)!important}',
+      'html[data-pe-theme="dark"] .right-panel-toggle:hover,html[data-pe-theme="custom"] .right-panel-toggle:hover,' +
+      'html[data-pe-theme="dark"] .MuiButton-outlined:hover' + NOT_OWN + ',html[data-pe-theme="custom"] .MuiButton-outlined:hover' + NOT_OWN + '{' +
+      'background-color:var(--pe-btn-hover,#363636)!important}',
+      // Ô nhập liệu & thanh tìm kiếm
+      'html[data-pe-theme="dark"] .cl-toolbar__search,html[data-pe-theme="custom"] .cl-toolbar__search{' +
+      'background-color:var(--pe-input-bg,#181818)!important;border:1px solid var(--pe-input-border,#3f3f46)!important;color:var(--pe-input-text,#e4e4e7)!important}',
+      scopedRule('.cl-toolbar__search-input,input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),textarea,select',
+        'background-color:var(--pe-input-bg)!important;color:var(--pe-input-text)!important;border-color:var(--pe-input-border)!important'),
+      scopedRule('input,textarea', 'color:var(--pe-input-placeholder)!important', '::placeholder'),
+      scopedRule('input:focus,textarea:focus,select:focus', 'border-color:var(--pe-input-focus)!important;outline-color:var(--pe-input-focus)!important'),
+      // Khung chat & câu hỏi (EduNext chat-widget-49)
+      'html[data-pe-theme="dark"] #chat-popup,html[data-pe-theme="custom"] #chat-popup,' +
+      'html[data-pe-theme="dark"] .chat-window,html[data-pe-theme="custom"] .chat-window,' +
+      'html[data-pe-theme="dark"] .chat-messages,html[data-pe-theme="custom"] .chat-messages{' +
+      'background-color:rgba(var(--pe-chat-bg-rgb,24,24,24),var(--pe-surface-alpha,1))!important;color:var(--pe-text-primary,#e4e4e7)!important;border-color:var(--pe-border,#363636)!important}',
+      'html[data-pe-theme="dark"] .assistant-row .message-container,html[data-pe-theme="custom"] .assistant-row .message-container{' +
+      'background-color:var(--pe-assistant-bg,#222222)!important;color:var(--pe-text-primary,#e4e4e7)!important;border-color:var(--pe-border,#363636)!important}',
+      'html[data-pe-theme="dark"] .user-row .message-user,html[data-pe-theme="custom"] .user-row .message-user{' +
+      'background-color:var(--pe-user-bg,#2e2e2e)!important;color:var(--pe-text-primary,#e4e4e7)!important;border-color:var(--pe-divider,#3f3f46)!important}',
+      'html[data-pe-theme="dark"] .exercise-question-block,html[data-pe-theme="custom"] .exercise-question-block{' +
+      'background-color:var(--pe-question-bg,#242424)!important;color:var(--pe-text-primary,#e4e4e7)!important;border-color:var(--pe-border,#363636)!important}',
+      'html[data-pe-theme="dark"] .qd-aside,html[data-pe-theme="custom"] .qd-aside{' +
+      'background-color:var(--pe-aside-bg,#1f1f1f)!important;color:var(--pe-text-secondary,#a1a1aa)!important;border-color:var(--pe-border,#363636)!important}',
+      'html[data-pe-theme="dark"] .feedback-container,html[data-pe-theme="custom"] .feedback-container,' +
+      'html[data-pe-theme="dark"] .intent-clarification,html[data-pe-theme="custom"] .intent-clarification{' +
+      'background-color:var(--pe-feedback-bg,#1e1e1e)!important;color:var(--pe-text-primary,#e4e4e7)!important;border-color:var(--pe-border,#363636)!important}',
+      'html[data-pe-theme="dark"] .w-chat-input,html[data-pe-theme="custom"] .w-chat-input{' +
+      'background-color:var(--pe-input-bg,#181818)!important;border-top:1px solid var(--pe-divider,#3f3f46)!important}',
+      'html[data-pe-theme="dark"] .w-chat-input__hint,html[data-pe-theme="custom"] .w-chat-input__hint{color:var(--pe-text-secondary,#a1a1aa)!important}',
+      'html[data-pe-theme="dark"] .w-send-btn,html[data-pe-theme="custom"] .w-send-btn{background-color:var(--pe-accent,#3b82f6)!important;color:var(--pe-accent-text,#ffffff)!important}',
+      'html[data-pe-theme="dark"] .w-send-btn:hover,html[data-pe-theme="custom"] .w-send-btn:hover{background-color:var(--pe-accent-hover,#60a5fa)!important}',
+      // Trang chi tiết lớp. Chỉ tô các bề mặt đã xác nhận qua DOM.
+      // Một số bề mặt dùng background shorthand hoặc nền gradient của giao diện sáng.
+      pageRule('.cl-semester-nav,.cl-semester-nav__header,.cl-semester-nav__list,.cl-semester-nav__group,.cl-semester-nav__group-items',
+        'background:rgba(var(--pe-sidebar-rgb),var(--pe-surface-alpha,1))!important;color:var(--pe-text-primary)!important;border-color:var(--pe-border)!important'),
+      pageRule('.cl-semester-nav__group-title,.cl-semester-nav__name,.cl-semester-nav__full-name',
+        'color:var(--pe-text-secondary)!important'),
+      pageRule('.cl-semester-nav__item', 'background:transparent!important;border-color:transparent!important'),
+      pageRule('.cl-semester-nav__item:hover', 'background:var(--pe-surface-elevated)!important'),
+      pageRule('.cl-semester-nav__item--active', 'background:rgba(var(--pe-accent-rgb),0.18)!important;border-color:var(--pe-accent)!important'),
+      pageRule('.cl-semester-nav__item--active .cl-semester-nav__name,.cl-semester-nav__item--active .cl-semester-nav__full-name',
+        'color:var(--pe-accent-hover)!important'),
+      // Khung danh sách bài có màu nền inline trên phần tử bao ngoài.
+      pageRule('.chat-widget-anchor > div:has(.w-sidebar-btn),.chat-widget-anchor > div:has(.w-sidebar-btn) > div,.w-lesson-list',
+        'background:rgba(var(--pe-sidebar-rgb),var(--pe-surface-alpha,1))!important;color:var(--pe-text-primary)!important;border-color:var(--pe-border)!important'),
+      pageRule('.chat-widget-anchor > div:has(.w-sidebar-btn) > div > div[style*="color"],.w-lesson-item__progress',
+        'color:var(--pe-text-secondary)!important'),
+      pageRule('.chat-widget-anchor > div:has(.w-sidebar-btn) .text-gray-800,.chat-widget-anchor > div:has(.w-sidebar-btn) .text-gray-700',
+        'color:var(--pe-text-primary)!important'),
+      pageRule('.chat-widget-anchor > div:has(.w-sidebar-btn) .text-gray-600,.chat-widget-anchor > div:has(.w-sidebar-btn) .text-gray-500',
+        'color:var(--pe-text-secondary)!important'),
+      pageRule('.chat-widget-anchor .w-sidebar-btn,.chat-widget-anchor .w-filter-badge,.w-lesson-item',
+        'background:var(--pe-btn-bg)!important;color:var(--pe-btn-text)!important;border-color:var(--pe-border)!important'),
+      pageRule('.chat-widget-anchor .w-sidebar-btn:hover,.w-lesson-item:hover',
+        'background:var(--pe-btn-hover)!important'),
+      pageRule('.w-lesson-item--active,.w-lesson-item--active:hover',
+        'background:rgba(var(--pe-accent-rgb),0.18)!important;border-color:var(--pe-accent)!important'),
+      pageRule('.w-lesson-item__title,.w-lesson-item__index', 'color:var(--pe-text-primary)!important'),
+      pageRule('.w-lesson-item__index', 'background:var(--pe-surface-elevated)!important'),
+      pageRule('.w-lesson-item--active .w-lesson-item__index',
+        'background:var(--pe-accent)!important;color:var(--pe-accent-text)!important'),
+      pageRule('.w-lesson-item__progress--complete', 'color:#4ade80!important'),
+      // Nền trang bao quanh cửa sổ chat, kể cả các lớp có nền sáng từ EduNext.
+      pageRule('#chat-widget-container .chat-overlay',
+        'background:var(--pe-page-bg,#121212)!important'),
+      'html[data-pe-theme="custom"][data-pe-has-bg="1"] #chat-widget-container .chat-overlay' + NOT_OWN + '{' +
+        'background-color:var(--pe-page-bg,#121212)!important;' +
+        'background-image:linear-gradient(rgba(var(--pe-overlay-rgb,18,18,18),var(--pe-overlay-opacity,0.55)),rgba(var(--pe-overlay-rgb,18,18,18),var(--pe-overlay-opacity,0.55))),var(--pe-bg-img,none)!important;' +
+        'background-size:cover,var(--pe-bg-size,cover)!important;background-position:center,var(--pe-bg-pos,center center)!important;background-repeat:no-repeat!important}',
+      pageRule('.site-main,.homepage-layout,.homepage-left-container,.lesson-detail-tab,.lesson-detail-tab #simple-tabpanel',
+        'background:rgba(var(--pe-page-bg-alt-rgb,24,24,24),var(--pe-page-shell-alpha,1))!important;color:var(--pe-text-primary)!important'),
+      pageRule('.site-main:has(.cl-container--course-chat),.homepage-layout:has(.cl-container--course-chat),.homepage-left-container:has(.cl-container--course-chat),.lesson-detail-tab:has(.cl-container--course-chat),#simple-tabpanel:has(.cl-container--course-chat)',
+        'background:rgba(var(--pe-page-bg-alt-rgb,24,24,24),var(--pe-page-shell-alpha,1))!important;color:var(--pe-text-primary)!important'),
+      pageRule('#chat-widget-container > div:has(.chat-with-notebook)',
+        'background:transparent!important'),
+      // Trạng thái chưa chọn bài hoặc chưa bắt đầu học.
+      pageRule('.ant-card:has(> .ant-card-body [aria-label="Xem trước"]),.ant-card:has(> .ant-card-body [aria-label="Preview"])',
+        'background:var(--pe-surface-elevated,#2a2a2a)!important;color:var(--pe-text-primary,#e4e4e7)!important;border-color:var(--pe-border,#363636)!important'),
+      pageRule('.ant-card:has(> .ant-card-body [aria-label="Xem trước"]) > .ant-card-body div[title],.ant-card:has(> .ant-card-body [aria-label="Preview"]) > .ant-card-body div[title]',
+        'color:var(--pe-text-primary,#e4e4e7)!important'),
+      pageRule('.ant-card:has(> .ant-card-body [aria-label="Xem trước"]) > .ant-card-body span[style*="999px"],.ant-card:has(> .ant-card-body [aria-label="Preview"]) > .ant-card-body span[style*="999px"]',
+        'background:var(--pe-btn-bg,#2a2a2a)!important;color:var(--pe-text-secondary,#a1a1aa)!important'),
+      pageRule('.ant-card:has(> .ant-card-body [aria-label="Xem trước"]) [role="button"][aria-label="Xem trước"],.ant-card:has(> .ant-card-body [aria-label="Preview"]) [role="button"][aria-label="Preview"]',
+        'background:var(--pe-btn-bg,#2a2a2a)!important;color:var(--pe-accent-hover,#60a5fa)!important'),
+      pageRule('.ant-card:has(> .ant-card-body [aria-label="Xem trước"]) [aria-label="Xem trước"] + span,.ant-card:has(> .ant-card-body [aria-label="Preview"]) [aria-label="Preview"] + span',
+        'color:var(--pe-text-secondary,#a1a1aa)!important'),
+      pageRule('#chat-popup .chat-window,#chat-popup .chat-content,#chat-popup .chat-body--centered',
+        'background:rgba(var(--pe-chat-bg-rgb,24,24,24),var(--pe-surface-alpha,1))!important;color:var(--pe-text-primary,#e4e4e7)!important'),
+      pageRule('#chat-popup .chat-empty-state',
+        'background:var(--pe-surface-elevated,#2a2a2a)!important;color:var(--pe-text-primary,#e4e4e7)!important;border:1px solid var(--pe-border,#363636)!important'),
+      'html[data-pe-theme="dark"] #chat-popup .chat-body--centered' + NOT_OWN + ',html[data-pe-theme="dark"] #chat-popup .chat-body--centered :not(button):not(button *):not(svg):not(svg *)' + NOT_OWN + '{color:#fff!important}',
+      'html[data-pe-theme="dark"] #chat-popup .chat-body--centered button' + NOT_OWN + ',html[data-pe-theme="dark"] #chat-popup .chat-body--centered button *' + NOT_OWN + '{color:#fff!important}',
+      pageRule('.homepage-left-container .lesson-detail-tab,.cl-container--course-chat,.chat-widget-anchor,.chat-with-notebook',
+        'background:transparent!important'),
+      pageRule('.chat-popup .chat-window,.chat-popup .chat-content,.chat-popup .chat-body--centered',
+        'background:rgba(var(--pe-chat-bg-rgb),var(--pe-surface-alpha,1))!important;color:var(--pe-text-primary)!important'),
+      pageRule('.chat-popup .chat-empty-state,.chat-popup .chat-body--centered div:has(> button)',
+        'background:var(--pe-surface-elevated)!important;color:var(--pe-text-primary)!important;border-color:var(--pe-border)!important'),
+      pageRule('.chat-popup .chat-empty-state__title', 'color:var(--pe-text-primary)!important'),
+      pageRule('.chat-popup .chat-empty-state__hint', 'color:var(--pe-text-secondary)!important'),
+      pageRule('#lesson-sidebar .bg-gray-50,#lesson-sidebar .bg-white',
+        'background:var(--pe-surface-elevated)!important;color:var(--pe-text-primary)!important;border-color:var(--pe-border)!important'),
+      pageRule('.chat-popup .chat-content,.chat-popup .chat-body',
+        'background-color:rgba(var(--pe-chat-bg-rgb),var(--pe-surface-alpha,1))!important;color:var(--pe-text-primary)!important'),
+      pageRule('.chat-popup .chat-body:not(:has(.message-container)) div[style*="background"]:not(button *),.chat-popup .chat-body:not(:has(.message-container)) p[style*="background"]:not(button *)',
+        'background-color:var(--pe-surface-elevated)!important;color:var(--pe-text-primary)!important;border-color:var(--pe-border)!important'),
+      pageRule('.chat-popup .chat-body:not(:has(.message-container)) div[style*="color"]:not(button *),.chat-popup .chat-body:not(:has(.message-container)) p[style*="color"]:not(button *),.chat-popup .chat-body:not(:has(.message-container)) span[style*="color"]:not(button *)',
+        'color:var(--pe-text-secondary)!important'),
+      pageRule('.chat-popup .chat-body:not(:has(.message-container)) .text-gray-800,.chat-popup .chat-body:not(:has(.message-container)) .text-gray-700',
+        'color:var(--pe-text-primary)!important'),
+      pageRule('.chat-popup .chat-body:not(:has(.message-container)) .text-gray-600,.chat-popup .chat-body:not(:has(.message-container)) .text-gray-500',
+        'color:var(--pe-text-secondary)!important'),
+      pageRule('.cl-semester-nav__group,.cl-semester-nav__list,.cl-semester-nav__copy',
+        'background-color:transparent!important;color:var(--pe-text-secondary)!important'),
+      pageRule('.cl-semester-nav__name,.cl-semester-nav__copy .cl-semester-nav__full-name',
+        'color:inherit!important'),
+      pageRule('.ps-menu-icon,.ps-menu-label', 'background-color:transparent!important'),
+      pageRule('.class-detail-page', 'background-color:transparent!important;color:var(--pe-text-primary)!important'),
+      detailRule('.class-detail-header,.class-detail-action,.course-detail-list-heading',
+        'background-color:var(--pe-page-bg-alt)!important;color:var(--pe-text-primary)!important;border-color:var(--pe-divider)!important'),
+      detailRule('.class-detail-header h1,.class-detail-header__main p,.class-detail-header__main strong,.class-detail-header__owner,.class-detail-header__owner strong,.course-detail-list-heading h2,.course-detail-list-heading p',
+        'color:var(--pe-text-primary)!important'),
+      detailRule('.class-detail-header__breadcrumb,.class-detail-header__breadcrumb span,.class-detail-header__owner span,.slot-card-header__meta,.slot-quick-navigation__date,.slot-quick-navigation__time',
+        'color:var(--pe-text-secondary)!important'),
+      detailRule('.body-main,.body-left,.course-detail-workspace,.course-detail-content,.container-sessions,.course-detail-list-column,.slot-quick-navigation-column',
+        'background-color:transparent!important;color:var(--pe-text-primary)!important'),
+      detailRule('.class-quick-selector,.slot-quick-navigation,.slot-card-collapsible,.slot-card-header-row,.slot-card-summary,.slot-card-footer,.card,.card-header,.card-body',
+        'background-color:rgba(var(--pe-surface-rgb),var(--pe-surface-alpha,1))!important;color:var(--pe-text-primary)!important;border-color:var(--pe-border)!important'),
+      detailRule('.class-quick-selector__header,.slot-quick-navigation__header,.slot-card-header__title,.slot-card-header__copy,.slot-history-button,.class-info-btn',
+        'color:var(--pe-text-primary)!important'),
+      detailRule('.class-quick-selector__list button,.slot-history-button,.class-info-btn',
+        'background-color:var(--pe-btn-bg)!important;border-color:var(--pe-border)!important'),
+      detailRule('.slot-history-button__label,.class-info-btn__label,.slot-quick-navigation__copy',
+        'color:var(--pe-text-primary)!important'),
+      detailRule('.slot-quick-navigation__item,.page-button,.paging-button,.page-button-all,.page-input,.class-detail-filter__field select',
+        'background-color:var(--pe-btn-bg)!important;color:var(--pe-btn-text)!important;border-color:var(--pe-border)!important'),
+      detailRule('.slot-quick-navigation__item:hover,.page-button:hover,.paging-button:hover',
+        'background-color:var(--pe-btn-hover)!important'),
+      detailRule('.slot-quick-navigation__item.is-active,.class-quick-selector .is-active,.page-button.active,.slot-quick-navigation__number',
+        'background-color:var(--pe-btn-bg)!important;color:var(--pe-text-primary)!important;border-color:var(--pe-accent)!important'),
+      detailRule('.slot-card-header__number,.class-quick-selector__indicator',
+        'background-color:var(--pe-surface-elevated)!important;color:var(--pe-accent-hover)!important'),
+      detailRule('.class-detail-action__tools,.class-detail-filter,.course-detail-pagination,.paging-filter,.page-controls',
+        'background-color:transparent!important;color:var(--pe-text-primary)!important;border-color:var(--pe-divider)!important'),
+      // Chat: mỗi bề mặt có một lớp nền, giữ nguyên ảnh và canvas bên trong.
+      pageRule('.chat-popup .w-chat-header,.chat-popup .chat-footer,.chat-popup .chat-disclaimer,.chat-popup .chat-context-path',
+        'background-color:rgba(var(--pe-chat-bg-rgb,24,24,24),var(--pe-surface-alpha,1))!important;color:var(--pe-text-secondary)!important;border-color:var(--pe-divider)!important'),
+      pageRule('.chat-popup .w-chat-header,.chat-popup .chat-footer',
+        'background-color:rgba(var(--pe-chat-bg-rgb,24,24,24),var(--pe-surface-alpha,1))!important'),
+      pageRule('.chat-popup .w-chat-input__card,.chat-popup .w-chat-input__intent-panel,.chat-popup .w-md-editor,.chat-popup .w-md-editor-content,.chat-popup .w-md-editor-area,.chat-popup .w-md-editor-text',
+        'background-color:var(--pe-input-bg)!important;color:var(--pe-input-text)!important;border-color:var(--pe-input-border)!important'),
+      pageRule('.chat-popup .w-chat-input__header,.chat-popup .w-chat-input__body,.chat-popup .w-chat-input__composer-row,.chat-popup .w-chat-input__tabs',
+        'background-color:transparent!important;color:var(--pe-input-text)!important'),
+      pageRule('.chat-popup .exercise-intent-column__item,.chat-popup .quick-insert-btn',
+        'background-color:var(--pe-btn-bg)!important;color:var(--pe-btn-text)!important;border-color:var(--pe-border)!important'),
+      pageRule('.chat-popup .exercise-intent-column__item:hover,.chat-popup .quick-insert-btn:hover',
+        'background-color:var(--pe-btn-hover)!important'),
+      pageRule('.chat-popup .message-meta-row,.chat-popup .message-timestamp,.chat-popup .w-chat-input__hint,.chat-popup .exercise-intent-column__label',
+        'color:var(--pe-text-secondary)!important'),
+      pageRule('.chat-popup .content-safety-banner',
+        'background-color:var(--pe-surface-elevated)!important;color:var(--pe-text-primary)!important;border-color:var(--pe-border)!important')
+    ].join('\n');
+  })();
+
+  function ensurePageThemeStyle() {
+    if (pageThemeStyleInjected || document.getElementById(PAGE_THEME_STYLE_ID)) return;
+    pageThemeStyleInjected = true;
+    try {
+      if (typeof GM_addStyle === 'function') { GM_addStyle(PAGE_THEME_CSS); return; }
+    } catch (_) { /* fallback */ }
+    const st = document.createElement('style');
+    st.id = PAGE_THEME_STYLE_ID;
+    st.textContent = PAGE_THEME_CSS;
+    (document.head || document.documentElement).appendChild(st);
+  }
+  function activePagePalette(p) {
+    p = p || (state.theme && state.theme.page) || sanitizePageTheme({});
+    if (p.mode === 'custom') return clonePageColors(p.colors);
+    return clonePageColors(PAGE_THEME_PRESETS.darkGray);
+  }
+  function resolvePageBgSource(p, triggerFetch) {
+    if (!p || p.mode !== 'custom' || !p.bg || p.bg.type === 'none') return '';
+    if (p.bg.type === 'local') return safeCssBgUrl(state.pageBgData);
+    if (p.bg.type === 'url' && /^https:\/\//i.test(p.bg.source || '')) {
+      const url = p.bg.source;
+      if (pageBgUrlCache.has(url)) return safeCssBgUrl(pageBgUrlCache.get(url));
+      if (triggerFetch) fetchPageBgWithFallback(url);
+      return safeCssBgUrl(url);
+    }
+    return '';
+  }
+  function fetchPageBgWithFallback(url) {
+    if (!url || !/^https:\/\//i.test(url)) return;
+    const seq = ++pageBgLoadSeq;
+    state.pageBgStatus = 'Đang kiểm tra ảnh nền...';
+    const img = new Image();
+    img.onload = function () {
+      if (seq !== pageBgLoadSeq) return;
+      pageBgUrlCache.set(url, url);
+      state.pageBgStatus = 'Đã tải ảnh nền HTTPS.';
+      if (ui.theme && typeof syncThemeUI === 'function') syncThemeUI();
+    };
+    img.onerror = function () {
+      if (seq !== pageBgLoadSeq) return;
+      if (typeof GM_xmlhttpRequest !== 'function') {
+        state.pageBgStatus = 'Không tải được ảnh nền (bị chặn CSP hoặc URL lỗi).';
+        pageBgUrlCache.set(url, '');
+        applyPageTheme(false);
+        if (ui.theme && typeof syncThemeUI === 'function') syncThemeUI();
+        return;
+      }
+      state.pageBgStatus = 'Ảnh bị chặn CSP, đang tải dự phòng qua GM_xmlhttpRequest...';
+      if (ui.theme && typeof syncThemeUI === 'function') syncThemeUI();
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url: url,
+        responseType: 'blob',
+        timeout: 10000,
+        onload: function (res) {
+          if (seq !== pageBgLoadSeq) return;
+          if (res.status >= 200 && res.status < 300 && res.response && /^image\//i.test(res.response.type || 'image/')) {
+            const blobUrl = URL.createObjectURL(res.response);
+            pageBgUrlCache.set(url, blobUrl);
+            state.pageBgStatus = 'Đã tải ảnh nền qua fallback GM_xmlhttpRequest.';
+          } else {
+            pageBgUrlCache.set(url, '');
+            state.pageBgStatus = 'Không tải được ảnh nền (HTTP ' + res.status + ').';
+          }
+          applyPageTheme(false);
+          if (ui.theme && typeof syncThemeUI === 'function') syncThemeUI();
+        },
+        onerror: function () {
+          if (seq !== pageBgLoadSeq) return;
+          pageBgUrlCache.set(url, '');
+          state.pageBgStatus = 'Lỗi mạng khi tải ảnh nền.';
+          applyPageTheme(false);
+          if (ui.theme && typeof syncThemeUI === 'function') syncThemeUI();
+        },
+        ontimeout: function () {
+          if (seq !== pageBgLoadSeq) return;
+          pageBgUrlCache.set(url, '');
+          state.pageBgStatus = 'Hết thời gian tải ảnh nền.';
+          applyPageTheme(false);
+          if (ui.theme && typeof syncThemeUI === 'function') syncThemeUI();
+        }
+      });
+    };
+    img.src = url;
+  }
+  function applyPageTheme(triggerBgFetch) {
+    const html = document.documentElement;
+    if (!html) return;
+    const p = (state.theme && state.theme.page) || sanitizePageTheme({});
+    if (p.mode === 'off') {
+      html.removeAttribute('data-pe-theme');
+      html.removeAttribute('data-pe-has-bg');
+      html.removeAttribute('data-pe-bg-attach');
+      return;
+    }
+    ensurePageThemeStyle();
+    const pal = activePagePalette(p);
+    const st = html.style;
+    html.setAttribute('data-pe-theme', p.mode);
+
+    st.setProperty('--pe-page-bg', pal.pageBg);
+    st.setProperty('--pe-page-bg-alt', pal.pageBgAlt);
+    st.setProperty('--pe-page-bg-alt-rgb', hexToRgbTriplet(pal.pageBgAlt, '#181818'));
+    st.setProperty('--pe-surface-rgb', hexToRgbTriplet(pal.surface, '#1e1e1e'));
+    st.setProperty('--pe-elevated-rgb', hexToRgbTriplet(pal.surfaceElevated, '#2a2a2a'));
+    st.setProperty('--pe-header-rgb', hexToRgbTriplet(pal.headerBg, '#202020'));
+    st.setProperty('--pe-sidebar-rgb', hexToRgbTriplet(pal.sidebarBg, '#202020'));
+    st.setProperty('--pe-surface-elevated', pal.surfaceElevated);
+    st.setProperty('--pe-text-primary', pal.textPrimary);
+    st.setProperty('--pe-text-secondary', pal.textSecondary);
+    st.setProperty('--pe-text-link', pal.textLink);
+    st.setProperty('--pe-border', pal.border);
+    st.setProperty('--pe-divider', pal.divider);
+    st.setProperty('--pe-accent', pal.accent);
+    st.setProperty('--pe-accent-rgb', hexToRgbTriplet(pal.accent, '#3b82f6'));
+    st.setProperty('--pe-accent-hover', pal.accentHover);
+    st.setProperty('--pe-accent-active', pal.accentActive);
+    st.setProperty('--pe-accent-text', pal.accentText);
+    st.setProperty('--pe-btn-bg', pal.btnBg);
+    st.setProperty('--pe-btn-hover', pal.btnHover);
+    st.setProperty('--pe-btn-text', pal.btnText);
+    st.setProperty('--pe-chat-bg-rgb', hexToRgbTriplet(pal.chatBg, '#181818'));
+    st.setProperty('--pe-assistant-bg', pal.assistantBg);
+    st.setProperty('--pe-user-bg', pal.userBg);
+    st.setProperty('--pe-question-bg', pal.questionBg);
+    st.setProperty('--pe-aside-bg', pal.asideBg);
+    st.setProperty('--pe-feedback-bg', pal.feedbackBg);
+    st.setProperty('--pe-input-bg', pal.inputBg);
+    st.setProperty('--pe-input-text', pal.inputText);
+    st.setProperty('--pe-input-placeholder', pal.inputPlaceholder);
+    st.setProperty('--pe-input-border', pal.inputBorder);
+    st.setProperty('--pe-input-focus', pal.inputFocus);
+
+    const safeBg = resolvePageBgSource(p, triggerBgFetch !== false);
+    const hasBg = !!safeBg;
+    html.setAttribute('data-pe-has-bg', hasBg ? '1' : '0');
+    html.setAttribute('data-pe-bg-attach', p.bg.attachment === 'scroll' ? 'scroll' : 'fixed');
+    st.setProperty('--pe-bg-img', hasBg ? 'url("' + safeBg + '")' : 'none');
+    st.setProperty('--pe-bg-blur', (p.bg.blur || 0) + 'px');
+    st.setProperty('--pe-bg-size', p.bg.size === 'contain' ? 'contain' : 'cover');
+    st.setProperty('--pe-bg-pos', p.bg.position || 'center center');
+    st.setProperty('--pe-overlay-rgb', hexToRgbTriplet(pal.overlayColor, '#121212'));
+    st.setProperty('--pe-overlay-opacity', String((p.bg.overlayOpacity == null ? 55 : p.bg.overlayOpacity) / 100));
+    const sAlpha = hasBg ? ((p.bg.surfaceOpacity == null ? 88 : p.bg.surfaceOpacity) / 100) : 1;
+    st.setProperty('--pe-surface-alpha', String(sAlpha));
+    st.setProperty('--pe-page-shell-alpha', hasBg ? '0' : '1');
+  }
+  function applyPageThemeEarly() {
+    try {
+      if (typeof GM_getValue !== 'function') return;
+      const raw = GM_getValue(THEME_STORE_KEY, '');
+      const parsed = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {};
+      state.theme = sanitizeTheme(parsed);
+      if (state.theme.page.mode !== 'off') {
+        if (state.theme.page.bg.type === 'local') state.pageBgData = loadPageBgData();
+        applyPageTheme(false);
+      }
+    } catch (_) { /* không làm gián đoạn khởi động */ }
+  }
+  applyPageThemeEarly();
 
   // ===========================================================================
   // §4  CHUẨN HOÁ VĂN BẢN
@@ -3758,6 +4452,17 @@
       R + ' select.pab-select:focus{outline:2px solid #5cc8ff;outline-offset:0;border-color:#5cc8ff}',
       R + ' select.pab-select option{background:rgb(var(--pab-bg-rgb));color:rgb(var(--pab-text-rgb))}',
       R + ' .pab-prof-name{flex:1;min-width:130px}',
+      R + ' .pab-theme-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding-bottom:6px;border-bottom:1px solid rgba(var(--pab-border-rgb),.65)}',
+      R + ' .pab-theme-tabs .pab-btn.pab-seg-on{background:rgb(var(--pab-primary-rgb));color:rgb(var(--pab-primary-text-rgb));border-color:rgb(var(--pab-primary-rgb));font-weight:600}',
+      R + ' .pab-pg-pane{display:flex;flex-direction:column;gap:8px}',
+      R + ' .pab-pg-group{border:1px solid rgba(var(--pab-border-rgb),.7);border-radius:6px;padding:4px 8px;background:rgba(var(--pab-input-rgb),.3)}',
+      R + ' .pab-pg-group summary{font-weight:600;font-size:12px;color:rgb(var(--pab-text-rgb));display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer;padding:2px 0}',
+      R + ' .pab-pg-fields{display:flex;flex-direction:column;gap:5px;padding:6px 0 4px}',
+      R + ' .pab-pg-row{display:grid;grid-template-columns:24px 1fr 78px;align-items:center;gap:6px}',
+      R + ' .pab-pg-row .pab-color-pick{width:22px;height:22px;padding:0;border:1px solid rgba(var(--pab-border-rgb),.9);border-radius:4px;background:none;cursor:pointer}',
+      R + ' .pab-pg-row .pab-rgb-lbl{font-size:11.5px;color:rgb(var(--pab-text-rgb));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      R + ' .pab-pg-hex{width:78px;padding:2px 6px;font:11px/1.3 ui-monospace,Consolas,monospace;text-transform:uppercase;background:rgba(var(--pab-input-rgb),var(--pab-surface-alpha));color:rgb(var(--pab-text-rgb));border:1px solid rgba(var(--pab-border-rgb),.8);border-radius:4px}',
+      R + ' .pab-pg-opts{display:grid;grid-template-columns:1fr 1fr;gap:6px}',
       '@media (max-height:560px){' + R + ' .pab-body{max-height:calc(100vh - 90px)}}'
     ].join('\n');
   })();
@@ -3898,8 +4603,59 @@
     });
   }
 
+  function compressPageBgImageFile(file) {
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.onerror = function () { reject(new Error('Không đọc được tệp ảnh.')); };
+      reader.onload = function () {
+        const rawUrl = String(reader.result || '');
+        if (!/^data:image\//i.test(rawUrl)) { reject(new Error('Tệp không phải hình ảnh hợp lệ.')); return; }
+        if (estimateDataUrlBytes(rawUrl) <= PAGE_BG_MAX_BYTES) {
+          resolve({ dataUrl: rawUrl, bytes: estimateDataUrlBytes(rawUrl), compressed: false });
+          return;
+        }
+        const img = new Image();
+        img.onerror = function () { reject(new Error('Không thể giải mã hình ảnh để nén.')); };
+        img.onload = function () {
+          try {
+            const tries = [
+              { maxDim: 1600, q: 0.78 },
+              { maxDim: 1400, q: 0.72 },
+              { maxDim: 1280, q: 0.65 },
+              { maxDim: 1024, q: 0.58 }
+            ];
+            let best = '';
+            let bestBytes = Infinity;
+            for (let i = 0; i < tries.length; i++) {
+              const t = tries[i];
+              const scale = Math.min(1, t.maxDim / Math.max(img.width || 1, img.height || 1));
+              const cw = Math.max(1, Math.round((img.width || 1280) * scale));
+              const ch = Math.max(1, Math.round((img.height || 720) * scale));
+              const cv = document.createElement('canvas');
+              cv.width = cw; cv.height = ch;
+              const ctx = cv.getContext('2d');
+              ctx.drawImage(img, 0, 0, cw, ch);
+              let out = '';
+              try { out = cv.toDataURL('image/webp', t.q); } catch (_) { /* fallback */ }
+              if (!out || out.indexOf('data:image/webp') !== 0) out = cv.toDataURL('image/jpeg', t.q);
+              const bytes = estimateDataUrlBytes(out);
+              if (bytes < bestBytes) { best = out; bestBytes = bytes; }
+              if (bytes <= PAGE_BG_MAX_BYTES) {
+                resolve({ dataUrl: out, bytes: bytes, compressed: true });
+                return;
+              }
+            }
+            reject(new Error('Ảnh sau khi nén vẫn lớn (' + Math.round(bestBytes / 1024) + ' KB > giới hạn ' + Math.round(PAGE_BG_MAX_BYTES / 1024) + ' KB). Hãy chọn ảnh nhẹ hơn.'));
+          } catch (e) { reject(new Error('Lỗi nén ảnh nền: ' + ((e && e.message) || e))); }
+        };
+        img.src = rawUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   function buildThemeSection() {
-    const tu = { modeBtns: {}, rows: {}, activeKey: 'bg' };
+    const tu = { modeBtns: {}, rows: {}, activeKey: 'bg', activeTab: 'page', tabBtns: {}, pgModeBtns: {}, pgInputs: {}, pgSliders: {} };
     ui.theme = tu;
 
     const commitTheme = function () {
@@ -3907,10 +4663,25 @@
       persistTheme();
       syncThemeUI();
     };
+    const commitPageTheme = function (triggerBgFetch) {
+      applyPageTheme(triggerBgFetch !== false);
+      persistTheme();
+      syncThemeUI();
+    };
     const setMode = function (mode) {
       if (!state.theme) state.theme = sanitizeTheme({});
       state.theme.mode = mode;
       commitTheme();
+    };
+    const setPageMode = function (mode) {
+      if (!state.theme) state.theme = sanitizeTheme({});
+      if (!state.theme.page) state.theme.page = sanitizePageTheme({});
+      state.theme.page.mode = mode;
+      commitPageTheme(mode !== 'off');
+    };
+    const setActiveTab = function (tab) {
+      tu.activeTab = tab === 'popup' ? 'popup' : 'page';
+      syncThemeUI();
     };
 
     const seg = h('div', { class: 'pab-theme-seg' },
@@ -4085,10 +4856,10 @@
         }
         const prof = findThemeProfile(pid);
         if (!prof) return;
-        applyThemeProfile(prof);
+        const missingImage = applyThemeProfile(prof);
         if (tu.profName) tu.profName.value = prof.name;
         syncThemeUI();
-        setStatus('Đã áp dụng hồ sơ giao diện: "' + prof.name + '".');
+        setStatus('Đã áp dụng hồ sơ: "' + prof.name + '".' + (missingImage ? ' Hồ sơ thiếu ảnh local; đã bỏ ảnh nền trang.' : ''));
       }
     });
 
@@ -4096,6 +4867,15 @@
       type: 'text', class: 'pab-in pab-prof-name', maxlength: '60', spellcheck: 'false', autocomplete: 'off',
       placeholder: 'Tên hồ sơ (vd. Neon, Pastel...)', 'aria-label': 'Tên hồ sơ giao diện'
     });
+
+    const buildPageProfilePayload = function () {
+      const sp = sanitizePageTheme(state.theme && state.theme.page);
+      let bgData = '';
+      if (sp.bg.type === 'local' && state.pageBgData && estimateDataUrlBytes(state.pageBgData) <= PAGE_BG_PROFILE_MAX_BYTES) {
+        bgData = state.pageBgData;
+      }
+      return { mode: sp.mode, colors: sp.colors, bg: sp.bg, bgData: bgData };
+    };
 
     const saveNewProfile = function () {
       if (!state.theme) state.theme = sanitizeTheme({});
@@ -4114,11 +4894,13 @@
         bgBlur: state.theme.bgBlur,
         bgOpacity: state.theme.bgOpacity,
         panelAlpha: state.theme.panelAlpha,
+        page: buildPageProfilePayload(),
         updatedAt: Date.now()
       }, state.themeProfiles.length);
       state.themeProfiles.push(prof);
       persistThemeProfiles();
-      applyThemeProfile(prof);
+      state.theme.activeProfileId = prof.id;
+      persistTheme();
       tu.profName.value = prof.name;
       syncThemeUI();
       setStatus('Đã lưu hồ sơ giao diện mới: "' + prof.name + '".');
@@ -4137,6 +4919,7 @@
       prof.bgBlur = state.theme.bgBlur;
       prof.bgOpacity = state.theme.bgOpacity;
       prof.panelAlpha = state.theme.panelAlpha;
+      prof.page = buildPageProfilePayload();
       prof.updatedAt = Date.now();
       state.theme.mode = 'custom';
       persistThemeProfiles();
@@ -4166,7 +4949,7 @@
       const srcPal = activeThemePalette(state.theme);
       const payload = {
         format: 'pelicanscanner-theme-profile',
-        version: 1,
+        version: THEME_SCHEMA_VERSION,
         exportedAt: new Date().toISOString(),
         profile: sanitizeThemeProfile({
           id: activeProf ? activeProf.id : undefined,
@@ -4176,6 +4959,7 @@
           bgBlur: state.theme.bgBlur,
           bgOpacity: state.theme.bgOpacity,
           panelAlpha: state.theme.panelAlpha,
+          page: buildPageProfilePayload(),
           updatedAt: Date.now()
         }, 0)
       };
@@ -4226,10 +5010,10 @@
               return;
             }
             persistThemeProfiles();
-            applyThemeProfile(added[0]);
+            const missingImage = applyThemeProfile(added[0]);
             tu.profName.value = added[0].name;
             syncThemeUI();
-            setStatus('Đã nhập ' + added.length + ' hồ sơ giao diện và áp dụng "' + added[0].name + '".');
+            setStatus('Đã nhập ' + added.length + ' hồ sơ và áp dụng "' + added[0].name + '".' + (missingImage ? ' Hồ sơ thiếu ảnh local; đã bỏ ảnh nền trang.' : ''));
           } catch (e) {
             setStatus('Lỗi nhập hồ sơ: ' + ((e && e.message) || e));
           }
@@ -4253,15 +5037,259 @@
       h('div', { class: 'pab-prof-row' }, tu.profImportFile, tu.profExportBtn, tu.profExportAllBtn, tu.profImportBtn)
     );
 
-    tu.box = h('div', { class: 'pab-theme-box' },
-      h('div', { class: 'pab-theme-title' },
-        h('span', { text: 'Giao diện (Theme & Custom RGB)' }),
-        h('span', { class: 'pab-meta', text: 'Lưu & áp dụng tức thì' })
-      ),
+    const popupPane = h('div', { class: 'pab-pg-pane', hidden: true },
       seg,
-      h('small', { class: 'pab-meta', text: 'Chế độ Tối và Sáng đều giữ nguyên accent xanh đen. Chọn Tự custom để chỉnh bảng màu RGB, ghép ảnh nền và quản lý nhiều hồ sơ.' }),
+      h('small', { class: 'pab-meta', text: 'Theme riêng cho khung nổi PelicanScanner (không ảnh hưởng màu trang EduNext).' }),
       profBox,
       tu.customWrap
+    );
+
+    // ---- Tab riêng cho TRANG EDUNEXT (Mặc định / Dark Mode xám tối + accent xanh / Custom + Ảnh nền) ----
+    const pgSeg = h('div', { class: 'pab-theme-seg' },
+      tu.pgModeBtns.off = h('button', { type: 'button', class: 'pab-btn', onclick: function () { setPageMode('off'); } }, 'Mặc định (Gốc)'),
+      tu.pgModeBtns.dark = h('button', { type: 'button', class: 'pab-btn', onclick: function () { setPageMode('dark'); } }, 'Dark Mode'),
+      tu.pgModeBtns.custom = h('button', { type: 'button', class: 'pab-btn', onclick: function () { setPageMode('custom'); } }, 'Custom')
+    );
+
+    const pgGroupsWrap = h('div', { class: 'pab-pg-pane' });
+    PAGE_THEME_GROUPS.forEach(function (grp) {
+      const fieldsWrap = h('div', { class: 'pab-pg-fields' });
+      grp.fields.forEach(function (f) {
+        const picker = h('input', {
+          type: 'color', class: 'pab-color-pick', title: 'Chọn màu: ' + f.label, 'aria-label': f.label,
+          oninput: function () {
+            state.theme.page.colors[f.key] = safePageHex(picker.value, PAGE_THEME_PRESETS.darkGray[f.key]);
+            state.theme.page.mode = 'custom';
+            applyPageTheme(false);
+            persistTheme();
+            syncThemeUI(picker);
+          }
+        });
+        const hexIn = h('input', {
+          type: 'text', class: 'pab-pg-hex', maxlength: '7', spellcheck: 'false', 'aria-label': f.label + ' hex',
+          oninput: function () {
+            const v = hexIn.value.trim();
+            if (/^#[0-9a-f]{6}$/i.test(v)) {
+              state.theme.page.colors[f.key] = v.toLowerCase();
+              state.theme.page.mode = 'custom';
+              applyPageTheme(false);
+              persistTheme();
+              syncThemeUI(hexIn);
+            }
+          },
+          onchange: function () { syncThemeUI(); }
+        });
+        tu.pgInputs[f.key] = { picker: picker, hex: hexIn };
+        fieldsWrap.appendChild(h('div', { class: 'pab-pg-row' },
+          picker,
+          h('span', { class: 'pab-rgb-lbl', text: f.label, title: f.label }),
+          hexIn
+        ));
+      });
+      const resetGrpBtn = h('button', {
+        type: 'button', class: 'pab-btn pab-small',
+        title: 'Khôi phục nhóm "' + grp.title + '" về preset Dark Mode',
+        onclick: function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          grp.fields.forEach(function (f) {
+            state.theme.page.colors[f.key] = PAGE_THEME_PRESETS.darkGray[f.key];
+          });
+          commitPageTheme(false);
+          setStatus('Đã khôi phục màu nhóm: ' + grp.title);
+        }
+      }, 'Khôi phục nhóm');
+      pgGroupsWrap.appendChild(h('details', { class: 'pab-pg-group' },
+        h('summary', {}, h('span', { text: grp.title }), resetGrpBtn),
+        fieldsWrap
+      ));
+    });
+
+    const resetAllPageBtn = h('button', {
+      type: 'button', class: 'pab-btn pab-small',
+      onclick: function () {
+        state.theme.page.colors = clonePageColors(PAGE_THEME_PRESETS.darkGray);
+        state.theme.page.mode = 'dark';
+        state.theme.page.bg = sanitizePageBg({});
+        state.pageBgData = '';
+        state.pageBgStatus = '';
+        persistPageBgData('');
+        commitPageTheme(false);
+        setStatus('Đã khôi phục bảng màu & ảnh nền trang về preset Dark Mode mặc định.');
+      }
+    }, 'Khôi phục toàn bộ màu & nền trang');
+
+    const loadDarkPresetBtn = h('button', {
+      type: 'button', class: 'pab-btn pab-small',
+      onclick: function () {
+        state.theme.page.colors = clonePageColors(PAGE_THEME_PRESETS.darkGray);
+        state.theme.page.mode = 'custom';
+        commitPageTheme(false);
+        setStatus('Đã nạp preset Dark Mode (xám tối + xanh) làm nền để chỉnh tiếp.');
+      }
+    }, 'Nạp preset Dark Mode');
+
+    // Ảnh nền TRANG EDUNEXT
+    tu.pgBgFile = h('input', {
+      type: 'file', accept: 'image/*', hidden: true,
+      onchange: function () {
+        const file = tu.pgBgFile.files && tu.pgBgFile.files[0];
+        tu.pgBgFile.value = '';
+        if (!file) return;
+        setStatus('Đang nén ảnh nền trang...');
+        compressPageBgImageFile(file).then(function (res) {
+          state.pageBgData = res.dataUrl;
+          persistPageBgData(res.dataUrl);
+          state.theme.page.bg.type = 'local';
+          state.theme.page.bg.source = '';
+          if (state.theme.page.mode === 'off') state.theme.page.mode = 'custom';
+          const kb = Math.round(res.bytes / 1024);
+          state.pageBgStatus = 'Ảnh local: ' + kb + ' KB' + (res.compressed ? ' (đã nén)' : '') +
+            (res.bytes <= PAGE_BG_PROFILE_MAX_BYTES ? ' · Đủ nhỏ để lưu kèm JSON profile.' : ' · >300 KB nên chỉ lưu cục bộ.');
+          commitPageTheme(false);
+          setStatus('Đã áp dụng ảnh nền trang (' + kb + ' KB).');
+        }).catch(function (e) {
+          state.pageBgStatus = 'Lỗi ảnh: ' + ((e && e.message) || e);
+          syncThemeUI();
+          setStatus(state.pageBgStatus);
+        });
+      }
+    });
+    tu.pgBgUrl = h('input', {
+      type: 'text', class: 'pab-in', spellcheck: 'false', autocomplete: 'off',
+      placeholder: 'Link ảnh nền trang (chỉ nhận https://...) rồi Enter',
+      'aria-label': 'Link ảnh nền trang EduNext',
+      onchange: function () {
+        const v = tu.pgBgUrl.value.trim();
+        if (!v) {
+          state.theme.page.bg.type = 'none';
+          state.theme.page.bg.source = '';
+          state.pageBgData = '';
+          state.pageBgStatus = '';
+          persistPageBgData('');
+          commitPageTheme(false);
+          return;
+        }
+        if (!/^https:\/\//i.test(v)) {
+          state.pageBgStatus = 'Link ảnh nền trang bắt buộc dùng https://';
+          syncThemeUI();
+          setStatus(state.pageBgStatus);
+          return;
+        }
+        state.theme.page.bg.type = 'url';
+        state.theme.page.bg.source = v;
+        state.pageBgData = '';
+        persistPageBgData('');
+        if (state.theme.page.mode === 'off') state.theme.page.mode = 'custom';
+        commitPageTheme(true);
+      }
+    });
+    tu.pgBgClearBtn = h('button', {
+      type: 'button', class: 'pab-btn pab-small',
+      onclick: function () {
+        state.theme.page.bg.type = 'none';
+        state.theme.page.bg.source = '';
+        state.pageBgData = '';
+        state.pageBgStatus = '';
+        if (tu.pgBgUrl) tu.pgBgUrl.value = '';
+        persistPageBgData('');
+        commitPageTheme(false);
+        setStatus('Đã xóa ảnh nền trang EduNext.');
+      }
+    }, 'Xóa ảnh nền');
+    tu.pgBgPreviewImg = h('div', { class: 'pab-bg-preview-img' });
+    tu.pgBgPreviewLbl = h('span', { text: 'Chưa chọn ảnh nền trang' });
+    tu.pgBgStatusEl = h('small', { class: 'pab-meta', text: '' });
+
+    const pgOverlayColor = h('input', {
+      type: 'color', class: 'pab-color-pick', title: 'Màu lớp phủ mờ lên ảnh nền', 'aria-label': 'Màu lớp phủ ảnh nền',
+      oninput: function () {
+        state.theme.page.colors.overlayColor = safePageHex(pgOverlayColor.value, '#121212');
+        state.theme.page.mode = 'custom';
+        applyPageTheme(false);
+        persistTheme();
+        syncThemeUI(pgOverlayColor);
+      }
+    });
+    tu.pgOverlayColor = pgOverlayColor;
+
+    const makePgSlider = function (label, min, max, unit, prop) {
+      const valEl = h('span', { class: 'pab-slider-val', text: '' });
+      const rng = h('input', {
+        type: 'range', min: String(min), max: String(max), step: '1', 'aria-label': label,
+        oninput: function () {
+          state.theme.page.bg[prop] = clampNum(rng.value, min, max, PAGE_BG_DEFAULTS[prop]);
+          if (state.theme.page.mode === 'off') state.theme.page.mode = 'custom';
+          applyPageTheme(false);
+          persistTheme();
+          syncThemeUI(rng);
+        }
+      });
+      return { row: h('div', { class: 'pab-slider-row' }, h('span', { text: label }), rng, valEl), range: rng, val: valEl, unit: unit };
+    };
+    tu.pgSliders.overlayOpacity = makePgSlider('Lớp phủ mờ trên ảnh', 0, 95, '%', 'overlayOpacity');
+    tu.pgSliders.surfaceOpacity = makePgSlider('Độ đục card & panel', 35, 100, '%', 'surfaceOpacity');
+    tu.pgSliders.blur = makePgSlider('Độ mờ ảnh nền (Blur)', 0, 24, 'px', 'blur');
+
+    tu.pgBgSize = h('select', {
+      class: 'pab-select', 'aria-label': 'Kiểu hiển thị ảnh nền',
+      onchange: function () { state.theme.page.bg.size = tu.pgBgSize.value === 'contain' ? 'contain' : 'cover'; commitPageTheme(false); }
+    }, h('option', { value: 'cover', text: 'Fill kín (cover)' }), h('option', { value: 'contain', text: 'Vừa khung (contain)' }));
+
+    tu.pgBgPos = h('select', {
+      class: 'pab-select', 'aria-label': 'Vị trí ảnh nền',
+      onchange: function () { state.theme.page.bg.position = tu.pgBgPos.value; commitPageTheme(false); }
+    }, PAGE_BG_POSITIONS.map(function (p) { return h('option', { value: p.value, text: p.label }); }));
+
+    tu.pgBgAttach = h('select', {
+      class: 'pab-select', 'aria-label': 'Cuộn ảnh nền',
+      onchange: function () { state.theme.page.bg.attachment = tu.pgBgAttach.value === 'scroll' ? 'scroll' : 'fixed'; commitPageTheme(false); }
+    }, h('option', { value: 'fixed', text: 'Cố định (fixed)' }), h('option', { value: 'scroll', text: 'Cuộn theo trang (scroll)' }));
+
+    const pgBgBox = h('div', { class: 'pab-bg-box' },
+      h('div', { class: 'pab-theme-title' }, h('span', { text: 'Ảnh nền trang EduNext' }), h('span', { class: 'pab-meta', text: 'Tối đa 700 KB (local)' })),
+      h('div', { class: 'pab-bg-row' },
+        tu.pgBgFile,
+        h('button', { type: 'button', class: 'pab-btn pab-small pab-primary', onclick: function () { tu.pgBgFile.click(); } }, 'Chọn ảnh từ máy'),
+        tu.pgBgClearBtn,
+        h('span', { class: 'pab-meta', text: 'Màu phủ:' }),
+        pgOverlayColor
+      ),
+      tu.pgBgUrl,
+      tu.pgBgStatusEl,
+      h('div', { class: 'pab-bg-preview' }, tu.pgBgPreviewImg, tu.pgBgPreviewLbl),
+      tu.pgSliders.overlayOpacity.row,
+      tu.pgSliders.surfaceOpacity.row,
+      tu.pgSliders.blur.row,
+      h('div', { class: 'pab-pg-opts' }, tu.pgBgSize, tu.pgBgPos),
+      tu.pgBgAttach
+    );
+
+    tu.pgCustomWrap = h('div', { class: 'pab-custom-wrap', hidden: true },
+      h('div', { class: 'pab-actions' }, loadDarkPresetBtn, resetAllPageBtn),
+      pgGroupsWrap,
+      pgBgBox
+    );
+
+    const pagePane = h('div', { class: 'pab-pg-pane' },
+      pgSeg,
+      h('small', { class: 'pab-meta', text: 'Dark Mode dùng xám tối trung tính (#121212–#2a2a2a) + nhấn xanh dịu (#3b82f6). Luôn bảo vệ <canvas>, <img>, <video> (không dùng filter invert).' }),
+      tu.pgCustomWrap
+    );
+
+    tu.tabBtns.page = h('button', { type: 'button', class: 'pab-btn', onclick: function () { setActiveTab('page'); } }, 'Trang EduNext');
+    tu.tabBtns.popup = h('button', { type: 'button', class: 'pab-btn', onclick: function () { setActiveTab('popup'); } }, 'Popup Scanner');
+    tu.pagePane = pagePane;
+    tu.popupPane = popupPane;
+
+    tu.box = h('div', { class: 'pab-theme-box' },
+      h('div', { class: 'pab-theme-title' },
+        h('span', { text: 'Tùy chỉnh giao diện (Theme Editor)' }),
+        h('span', { class: 'pab-meta', text: 'Lưu & áp dụng tức thì' })
+      ),
+      h('div', { class: 'pab-theme-tabs' }, tu.tabBtns.page, tu.tabBtns.popup),
+      pagePane,
+      popupPane
     );
     syncThemeUI();
     return tu.box;
@@ -4271,10 +5299,64 @@
     const tu = ui.theme;
     if (!tu) return;
     const t = state.theme || sanitizeTheme({});
+    const p = t.page || sanitizePageTheme({});
+    if (tu.tabBtns) {
+      if (tu.tabBtns.page) tu.tabBtns.page.classList.toggle('pab-seg-on', tu.activeTab === 'page');
+      if (tu.tabBtns.popup) tu.tabBtns.popup.classList.toggle('pab-seg-on', tu.activeTab === 'popup');
+    }
+    if (tu.pagePane) tu.pagePane.hidden = tu.activeTab !== 'page';
+    if (tu.popupPane) tu.popupPane.hidden = tu.activeTab !== 'popup';
+
     ['dark', 'light', 'custom'].forEach(function (m) {
       if (tu.modeBtns[m]) tu.modeBtns[m].classList.toggle('pab-seg-on', t.mode === m);
     });
     if (tu.customWrap) tu.customWrap.hidden = t.mode !== 'custom';
+
+    // Đồng bộ tab Trang EduNext
+    ['off', 'dark', 'custom'].forEach(function (m) {
+      if (tu.pgModeBtns && tu.pgModeBtns[m]) tu.pgModeBtns[m].classList.toggle('pab-seg-on', p.mode === m);
+    });
+    if (tu.pgCustomWrap) tu.pgCustomWrap.hidden = p.mode !== 'custom';
+    if (tu.pgInputs) {
+      Object.keys(tu.pgInputs).forEach(function (k) {
+        const pair = tu.pgInputs[k];
+        const hex = safePageHex(p.colors && p.colors[k], PAGE_THEME_PRESETS.darkGray[k]);
+        if (pair.picker !== skipInputEl) pair.picker.value = hex;
+        if (pair.hex !== skipInputEl && document.activeElement !== pair.hex) pair.hex.value = hex.toUpperCase();
+      });
+    }
+    if (tu.pgOverlayColor && tu.pgOverlayColor !== skipInputEl) {
+      tu.pgOverlayColor.value = safePageHex(p.colors && p.colors.overlayColor, '#121212');
+    }
+    if (tu.pgBgUrl && document.activeElement !== tu.pgBgUrl) {
+      tu.pgBgUrl.value = p.bg.type === 'url' ? (p.bg.source || '') : '';
+    }
+    if (tu.pgBgPreviewImg) {
+      const safePgBg = resolvePageBgSource(p, false);
+      tu.pgBgPreviewImg.style.backgroundImage = safePgBg ? 'url("' + safePgBg + '")' : 'none';
+      tu.pgBgPreviewImg.style.backgroundSize = p.bg.size === 'contain' ? 'contain' : 'cover';
+      tu.pgBgPreviewImg.style.backgroundPosition = p.bg.position || 'center center';
+      tu.pgBgPreviewImg.style.filter = 'blur(' + (p.bg.blur || 0) + 'px)';
+      tu.pgBgPreviewImg.style.opacity = String(1 - (p.bg.overlayOpacity == null ? 55 : p.bg.overlayOpacity) / 100);
+      if (tu.pgBgPreviewLbl) {
+        tu.pgBgPreviewLbl.textContent = safePgBg
+          ? (p.bg.type === 'local' ? 'Ảnh nền local đang áp dụng' : 'Ảnh nền HTTPS đang áp dụng')
+          : 'Chưa chọn ảnh nền trang';
+      }
+    }
+    if (tu.pgBgStatusEl) tu.pgBgStatusEl.textContent = state.pageBgStatus || '';
+    if (tu.pgSliders) {
+      ['overlayOpacity', 'surfaceOpacity', 'blur'].forEach(function (k) {
+        const s = tu.pgSliders[k];
+        if (!s) return;
+        const val = p.bg[k] == null ? PAGE_BG_DEFAULTS[k] : p.bg[k];
+        if (s.range !== skipInputEl) s.range.value = String(val);
+        s.val.textContent = val + s.unit;
+      });
+    }
+    if (tu.pgBgSize) tu.pgBgSize.value = p.bg.size === 'contain' ? 'contain' : 'cover';
+    if (tu.pgBgPos) tu.pgBgPos.value = p.bg.position || 'center center';
+    if (tu.pgBgAttach) tu.pgBgAttach.value = p.bg.attachment === 'scroll' ? 'scroll' : 'fixed';
 
     // Đồng bộ danh sách Hồ sơ giao diện
     if (tu.profSelect) {
@@ -4531,14 +5613,18 @@
     return ok;
   }
   async function resetSettings() {
-    const res = await askConfirm('Khôi phục cài đặt mặc định?', 'Mọi selector, tuỳ chọn và giao diện sẽ về mặc định.', 'Khôi phục');
+    const res = await askConfirm('Khôi phục cài đặt mặc định?', 'Mọi selector, tuỳ chọn và giao diện (popup & trang EduNext) sẽ về mặc định. Preset Dark Mode vẫn được giữ nguyên.', 'Khôi phục');
     if (res !== 'ok') { setStatus('Đã hủy khôi phục cài đặt.'); openSettings(); return; }
     state.settings = sanitizeSettings({});
     state.theme = sanitizeTheme({});
+    state.pageBgData = '';
+    state.pageBgStatus = '';
     labelCache = { key: '', val: null };
     persistSettings();
     persistTheme();
+    persistPageBgData('');
     applyTheme();
+    applyPageTheme(false);
     renderSettingsForm();
     syncThemeUI();
     setStatus('Đã khôi phục cài đặt và giao diện mặc định.');
@@ -6171,6 +7257,14 @@
       } catch (e) { dlog('Đăng ký menu lỗi: ' + e.message); }
     };
     reg('NDG Scanner: Toggle panel', togglePanel, false);
+    reg('NDG Scanner: Toggle EduNext Dark Mode', function () {
+      if (!state.theme) state.theme = sanitizeTheme({});
+      state.theme.page.mode = state.theme.page.mode === 'dark' ? 'off' : 'dark';
+      applyPageTheme(true);
+      persistTheme();
+      syncThemeUI();
+      log('EduNext Dark Mode: ' + (state.theme.page.mode === 'dark' ? 'BẬT' : 'TẮT') + '.');
+    }, false);
     reg('NDG Scanner: Start (AFK)', startWatching, true);
     reg('NDG Scanner: Stop', stopWatching, true);
     reg('NDG Scanner: Scan question', function () { return scanQuestion(); }, true);
@@ -6191,6 +7285,7 @@
       loadThemeProfiles();
       ensureStyle();
       buildUI();
+      applyPageTheme(true);
       registerMenus();
       installTabVisibilityGuard();
       window.addEventListener('pagehide', cleanup);            // pagehide (không dùng beforeunload để khỏi hiện hộp thoại)

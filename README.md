@@ -4,7 +4,7 @@
 
 ![Tampermonkey](https://img.shields.io/badge/Tampermonkey-Required-00485B?style=flat-square&logo=tampermonkey&logoColor=white)
 ![Gemini API](https://img.shields.io/badge/Powered%20by-Gemini%20API-4285F4?style=flat-square&logo=googlegemini&logoColor=white)
-![Version](https://img.shields.io/badge/Version-1.0.0-success?style=flat-square)
+![Version](https://img.shields.io/badge/Version-1.1.0-success?style=flat-square)
 
 ---
 
@@ -14,7 +14,13 @@
 * Supports a pool of up to 12 Gemini API keys and rotates to another enabled key after authentication or quota errors.
 * Can verify and revise an answer after Edunext responds with the known Canvas-plus-hint pattern.
 * Includes a Debug Dashboard for checking question scanning, KaTeX extraction, Canvas access, ready controls, keys, and rebuttal detection. Enable **Settings → Debug mode** to show it.
-* Supports customizable chatbox themes and backgrounds.
+* Customizes the EduNext page and PelicanScanner panel independently.
+* Offers EduNext default, Dark Mode, and Custom themes with live color previews for page surfaces, sidebars, chat, inputs, buttons, and borders.
+* Supports local or HTTPS background images, adjustable overlay and blur, and saved theme profiles with import/export.
+
+## Appearance
+
+Open **Settings → Theme Editor → EduNext Page** to switch themes or edit individual color groups. Custom themes also support background images and surface opacity. The popup scanner theme remains independently configurable under **Popup Scanner**. Resetting the page theme leaves the scanner settings intact.
 
 ## Requirements
 

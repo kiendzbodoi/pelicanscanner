@@ -17,6 +17,7 @@ desktop.ini
 *.orig
 devtooltest.txt
 handoff-*.md
+selicanpex.txt
 
 # File cấu hình/dữ liệu xuất ra có thể chứa key hoặc thông tin cá nhân
 *secret*
