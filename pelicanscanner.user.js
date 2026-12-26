@@ -790,6 +790,10 @@
     const prof = {
       id: id,
       name: name,
+      parts: {
+        popup: raw.parts && typeof raw.parts.popup === 'boolean' ? raw.parts.popup : true,
+        page: raw.parts && typeof raw.parts.page === 'boolean' ? raw.parts.page : !!pageOut
+      },
       colors: base.colors,
       bgImage: base.bgImage,
       bgBlur: base.bgBlur,
@@ -845,8 +849,8 @@
   }
   function applyThemeProfile(profile) {
     if (!profile) return;
-    // Hồ sơ mới khôi phục cả popup và trang; hồ sơ cũ giữ nguyên giao diện trang.
-    const hasPage = !!profile.page;
+    const hasPopup = profile.parts && typeof profile.parts.popup === 'boolean' ? profile.parts.popup : true;
+    const hasPage = profile.parts && typeof profile.parts.page === 'boolean' ? profile.parts.page : !!profile.page;
     const page = hasPage ? sanitizePageTheme(profile.page) : (state.theme && state.theme.page);
     let missingPageImage = false;
     if (hasPage) {
@@ -859,16 +863,18 @@
       persistPageBgData(state.pageBgData);
       state.pageBgStatus = missingPageImage ? 'Hồ sơ không chứa ảnh nền local.' : '';
     }
-    state.theme = sanitizeTheme({
+    const current = state.theme || sanitizeTheme({});
+    state.theme = sanitizeTheme(Object.assign({}, current, hasPopup ? {
       mode: 'custom',
       colors: cloneRgbPalette(profile.colors),
       bgImage: profile.bgImage,
       bgBlur: profile.bgBlur,
       bgOpacity: profile.bgOpacity,
-      panelAlpha: profile.panelAlpha,
+      panelAlpha: profile.panelAlpha
+    } : {}, {
       activeProfileId: profile.id,
       page: page
-    });
+    }));
     applyTheme();
     if (hasPage) applyPageTheme(true);
     persistTheme();
@@ -901,15 +907,26 @@
     } else if (data && typeof data === 'object') {
       if (Array.isArray(data.profiles)) rawList = data.profiles;
       else if (data.profile && typeof data.profile === 'object') rawList = [data.profile];
+      else if ((data.popup && typeof data.popup === 'object') || (data.page && typeof data.page === 'object')) rawList = [data];
       else if (data.colors && typeof data.colors === 'object') rawList = [data];
     }
     if (!rawList.length) throw new Error('Tệp JSON không chứa dữ liệu hồ sơ giao diện hợp lệ.');
     return rawList.map(function (item, idx) {
-      if (!item || typeof item !== 'object' || !item.colors || typeof item.colors !== 'object') {
-        throw new Error('Hồ sơ thứ ' + (idx + 1) + ' thiếu bảng màu RGB (colors).');
-      }
-      const copy = Object.assign({}, item);
-      if (!copy.name && fallbackName) copy.name = fallbackName;
+      if (!item || typeof item !== 'object') throw new Error('Hồ sơ thứ ' + (idx + 1) + ' không hợp lệ.');
+      const hasNestedPopup = item.popup && typeof item.popup === 'object';
+      const legacyPopup = !!(item.colors && typeof item.colors === 'object');
+      const hasPopup = !!(hasNestedPopup || legacyPopup);
+      const hasPage = !!(item.page && typeof item.page === 'object');
+      if (!hasPopup && !hasPage) throw new Error('Hồ sơ thứ ' + (idx + 1) + ' không chứa cấu hình Popup hoặc EduNext.');
+      const popup = hasNestedPopup ? item.popup : (hasPopup ? item : {});
+      const page = hasPage ? item.page : undefined;
+      const copy = Object.assign({}, popup, {
+        id: item.id,
+        name: item.name || fallbackName,
+        updatedAt: item.updatedAt,
+        parts: { popup: hasPopup, page: hasPage },
+        page: page
+      });
       return sanitizeThemeProfile(copy, idx);
     });
   }
@@ -4876,6 +4893,66 @@
       }
       return { mode: sp.mode, colors: sp.colors, bg: sp.bg, bgData: bgData };
     };
+    const buildPopupProfilePayload = function () {
+      const palette = activeThemePalette(state.theme);
+      return {
+        mode: state.theme.mode,
+        colors: cloneRgbPalette(palette),
+        bgImage: state.theme.bgImage || '',
+        bgBlur: state.theme.bgBlur,
+        bgOpacity: state.theme.bgOpacity,
+        panelAlpha: state.theme.panelAlpha
+      };
+    };
+    const askIncludeOtherPart = async function (primaryPart, operation, hasPrimary) {
+      const otherPart = primaryPart === 'popup' ? 'trang EduNext' : 'popup Scanner';
+      const oldOk = ui.confirmOk.textContent;
+      const oldCancel = ui.confirmCancel.textContent;
+      ui.confirmOk.textContent = 'Có, thêm ' + otherPart;
+      ui.confirmCancel.textContent = operation === 'import' && !hasPrimary
+        ? 'Hủy nhập'
+        : 'Chỉ ' + (primaryPart === 'popup' ? 'popup' : 'trang EduNext');
+      try {
+        const result = await askConfirm(
+          operation === 'export' ? 'Xuất thêm phần giao diện?' : 'Nhập thêm phần giao diện?',
+          operation === 'export'
+            ? 'Bạn đang xuất ' + (primaryPart === 'popup' ? 'popup Scanner' : 'trang EduNext') + '. Có muốn đưa cấu hình ' + otherPart + ' hiện tại vào cùng tệp JSON không?'
+            : (hasPrimary
+              ? 'Tệp JSON có cấu hình cho cả hai phần. Có muốn nhập thêm ' + otherPart + ' vào hồ sơ không?'
+              : 'Tab hiện tại không có dữ liệu trong tệp. Tệp có cấu hình ' + otherPart + '. Bạn có muốn nhập phần đó không?'),
+          ui.confirmOk.textContent
+        );
+        return result === 'ok';
+      } finally {
+        ui.confirmOk.textContent = oldOk || 'Xác nhận';
+        ui.confirmCancel.textContent = oldCancel || 'Hủy';
+      }
+    };
+    const profileParts = function (profile) {
+      return profile && profile.parts && typeof profile.parts.popup === 'boolean'
+        ? profile.parts
+        : { popup: true, page: !!(profile && profile.page) };
+    };
+    const exportProfilePart = function (profile, includePopup, includePage) {
+      const out = {
+        id: profile.id,
+        name: profile.name,
+        updatedAt: profile.updatedAt,
+        parts: { popup: !!includePopup, page: !!includePage }
+      };
+      if (includePopup) {
+        out.popup = {
+          mode: profile.mode || 'custom',
+          colors: cloneRgbPalette(profile.colors),
+          bgImage: profile.bgImage || '',
+          bgBlur: profile.bgBlur,
+          bgOpacity: profile.bgOpacity,
+          panelAlpha: profile.panelAlpha
+        };
+      }
+      if (includePage && profile.page) out.page = profile.page;
+      return out;
+    };
 
     const saveNewProfile = function () {
       if (!state.theme) state.theme = sanitizeTheme({});
@@ -4890,6 +4967,7 @@
       const prof = sanitizeThemeProfile({
         name: finalName,
         colors: cloneRgbPalette(srcPal),
+        parts: { popup: true, page: true },
         bgImage: state.theme.bgImage || '',
         bgBlur: state.theme.bgBlur,
         bgOpacity: state.theme.bgOpacity,
@@ -4915,6 +4993,7 @@
       }
       const srcPal = activeThemePalette(state.theme);
       prof.colors = cloneRgbPalette(srcPal);
+      prof.parts = { popup: true, page: true };
       prof.bgImage = state.theme.bgImage || '';
       prof.bgBlur = state.theme.bgBlur;
       prof.bgOpacity = state.theme.bgOpacity;
@@ -4942,62 +5021,94 @@
       setStatus('Đã xóa hồ sơ "' + removed.name + '".');
     };
 
-    const exportCurrentProfile = function () {
+    const exportCurrentProfile = async function () {
       if (!state.theme) state.theme = sanitizeTheme({});
       const activeProf = findThemeProfile(state.theme.activeProfileId);
       const exportName = collapseWs(tu.profName.value || (activeProf && activeProf.name) || '') || 'Custom Theme';
-      const srcPal = activeThemePalette(state.theme);
+      const primaryPart = tu.activeTab === 'page' ? 'page' : 'popup';
+      const includePopup = primaryPart === 'popup' || await askIncludeOtherPart(primaryPart, 'export');
+      const includePage = primaryPart === 'page' || await askIncludeOtherPart(primaryPart, 'export');
+      const profile = {
+        id: activeProf ? activeProf.id : undefined,
+        name: exportName,
+        updatedAt: Date.now(),
+        parts: { popup: includePopup, page: includePage }
+      };
+      if (includePopup) profile.popup = buildPopupProfilePayload();
+      if (includePage) profile.page = buildPageProfilePayload();
       const payload = {
         format: 'pelicanscanner-theme-profile',
-        version: THEME_SCHEMA_VERSION,
+        version: 2,
         exportedAt: new Date().toISOString(),
-        profile: sanitizeThemeProfile({
-          id: activeProf ? activeProf.id : undefined,
-          name: exportName,
-          colors: cloneRgbPalette(srcPal),
-          bgImage: state.theme.bgImage || '',
-          bgBlur: state.theme.bgBlur,
-          bgOpacity: state.theme.bgOpacity,
-          panelAlpha: state.theme.panelAlpha,
-          page: buildPageProfilePayload(),
-          updatedAt: Date.now()
-        }, 0)
+        profile: profile
       };
       const file = 'pelicanscanner-theme-' + slugifyFileName(exportName) + '.json';
       downloadJsonFile(file, payload);
-      setStatus('Đã xuất hồ sơ giao diện ra tệp ' + file + '.');
+      setStatus('Đã xuất hồ sơ ' + (includePopup && includePage ? 'Popup + EduNext' : (includePopup ? 'Popup' : 'EduNext')) + ' ra tệp ' + file + '.');
     };
 
-    const exportAllProfiles = function () {
+    const exportAllProfiles = async function () {
       if (!state.themeProfiles || !state.themeProfiles.length) {
         setStatus('Chưa có hồ sơ nào đã lưu để xuất tất cả.');
         return;
       }
+      const primaryPart = tu.activeTab === 'page' ? 'page' : 'popup';
+      const includePopup = primaryPart === 'popup' || await askIncludeOtherPart(primaryPart, 'export');
+      const includePage = primaryPart === 'page' || await askIncludeOtherPart(primaryPart, 'export');
       const payload = {
         format: 'pelicanscanner-theme-bundle',
-        version: 1,
+        version: 2,
         exportedAt: new Date().toISOString(),
-        profiles: state.themeProfiles
+        profiles: state.themeProfiles.map(function (profile) {
+          const parts = profileParts(profile);
+          return exportProfilePart(profile, includePopup && parts.popup, includePage && parts.page);
+        }).filter(function (profile) { return profile.parts.popup || profile.parts.page; })
       };
+      if (!payload.profiles.length) {
+        setStatus('Không có hồ sơ nào chứa phần giao diện đã chọn để xuất.');
+        return;
+      }
       const file = 'pelicanscanner-themes-all.json';
       downloadJsonFile(file, payload);
-      setStatus('Đã xuất ' + state.themeProfiles.length + ' hồ sơ giao diện ra tệp ' + file + '.');
+      setStatus('Đã xuất ' + state.themeProfiles.length + ' hồ sơ (' + (includePopup && includePage ? 'Popup + EduNext' : (includePopup ? 'Popup' : 'EduNext')) + ') ra tệp ' + file + '.');
     };
 
     tu.profImportFile = h('input', {
       type: 'file', accept: '.json,application/json', hidden: true,
-      onchange: function () {
+      onchange: async function () {
         const file = tu.profImportFile.files && tu.profImportFile.files[0];
         tu.profImportFile.value = '';
         if (!file) return;
         const reader = new FileReader();
         reader.onerror = function () { setStatus('Không đọc được tệp hồ sơ giao diện.'); };
-        reader.onload = function () {
+        reader.onload = async function () {
           try {
             const fallbackName = String(file.name || '').replace(/\.json$/i, '').replace(/^pelicanscanner-theme-/i, '');
             const imported = parseImportedThemeProfiles(reader.result, fallbackName);
-            const added = [];
+            const primaryPart = tu.activeTab === 'page' ? 'page' : 'popup';
+            const otherPart = primaryPart === 'popup' ? 'page' : 'popup';
+            const hasPrimary = imported.some(function (item) { return profileParts(item)[primaryPart]; });
+            const hasOther = imported.some(function (item) { return profileParts(item)[otherPart]; });
+            let includeOther = false;
+            if (hasOther) includeOther = await askIncludeOtherPart(primaryPart, 'import', hasPrimary);
             imported.forEach(function (item) {
+              const parts = profileParts(item);
+              if (hasOther && !includeOther) {
+                if (hasPrimary) parts[otherPart] = false;
+                else { parts.popup = false; parts.page = false; }
+              }
+              item.parts = parts;
+            });
+            const importable = imported.filter(function (item) {
+              const parts = profileParts(item);
+              return parts.popup || parts.page;
+            });
+            if (!importable.length) {
+              setStatus('Đã hủy nhập hồ sơ.');
+              return;
+            }
+            const added = [];
+            importable.forEach(function (item) {
               if (state.themeProfiles.length >= MAX_THEME_PROFILES) return;
               const dupId = findThemeProfile(item.id);
               if (dupId) item.id = 'tp_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
@@ -5040,7 +5151,6 @@
     const popupPane = h('div', { class: 'pab-pg-pane', hidden: true },
       seg,
       h('small', { class: 'pab-meta', text: 'Theme riêng cho khung nổi PelicanScanner (không ảnh hưởng màu trang EduNext).' }),
-      profBox,
       tu.customWrap
     );
 
@@ -5288,6 +5398,7 @@
         h('span', { class: 'pab-meta', text: 'Lưu & áp dụng tức thì' })
       ),
       h('div', { class: 'pab-theme-tabs' }, tu.tabBtns.page, tu.tabBtns.popup),
+      profBox,
       pagePane,
       popupPane
     );

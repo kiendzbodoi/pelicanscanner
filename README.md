@@ -22,6 +22,8 @@
 
 Open **Settings → Theme Editor → EduNext Page** to switch themes or edit individual color groups. Custom themes also support background images and surface opacity. The popup scanner theme remains independently configurable under **Popup Scanner**. Resetting the page theme leaves the scanner settings intact.
 
+Theme profiles are available from both appearance tabs. Saved profiles include the Popup Scanner and EduNext page settings. When exporting or importing from one tab, the editor asks whether to include the other part when that configuration is available. Older profile JSON files remain supported.
+
 ## Requirements
 
 1. A Chromium-based browser such as Chrome or Edge, with the [Tampermonkey extension](https://www.tampermonkey.net/) installed.
